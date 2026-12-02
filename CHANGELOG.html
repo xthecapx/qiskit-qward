@@ -6,7 +6,7 @@
 <link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html">
 
     <!-- Generated with Sphinx 7.4.7 and Furo 2025.12.19 -->
-        <title>QWARD Changelog - Qward 0.1.0</title>
+        <title>QWARD Changelog - Qward 1.0.0</title>
       <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=3ee1c6c6" />
     <link rel="stylesheet" type="text/css" href="_static/styles/qiskit-sphinx-theme.css?v=fc6d6d93" />
@@ -155,7 +155,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">Qward 0.1.0</div></a>
+      <a href="index.html"><div class="brand">Qward 1.0.0</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -177,7 +177,7 @@
       <div class="sidebar-sticky"><a class="sidebar-brand" href="index.html">
   
   
-  <span class="sidebar-brand-text">Qward 0.1.0</span>
+  <span class="sidebar-brand-text">Qward 1.0.0</span>
   
 </a>
 <form class="sidebar-search-container" method="get" action="search.html" role="search">
@@ -264,6 +264,32 @@
         <article role="main" id="furo-main-content">
           <section id="qward-changelog">
 <h1>QWARD Changelog<a class="headerlink" href="#qward-changelog" title="Link to this heading">¶</a></h1>
+<section id="version-1-0-0-first-stable-release-multi-provider-qaqs-inference-2026">
+<h2>Version 1.0.0 - First Stable Release &amp; Multi-Provider QAQS Inference (2026)<a class="headerlink" href="#version-1-0-0-first-stable-release-multi-provider-qaqs-inference-2026" title="Link to this heading">¶</a></h2>
+<section id="first-stable-release">
+<h3>First Stable Release<a class="headerlink" href="#first-stable-release" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p>Promotes <code class="docutils literal notranslate"><span class="pre">qiskit-qward</span></code> to <code class="docutils literal notranslate"><span class="pre">1.0.0</span></code> (<code class="docutils literal notranslate"><span class="pre">Development</span> <span class="pre">Status</span> <span class="pre">::</span> <span class="pre">5</span> <span class="pre">-</span> <span class="pre">Production/Stable</span></code>).</p></li>
+<li><p>Syncs Sphinx documentation release metadata with <code class="docutils literal notranslate"><span class="pre">qward/VERSION.txt</span></code>.</p></li>
+</ul>
+</section>
+<section id="qward-qaqs-multi-provider-models-cost-estimation-typed-api">
+<h3><code class="docutils literal notranslate"><span class="pre">qward.qaqs</span></code> Multi-Provider Models, Cost Estimation &amp; Typed API<a class="headerlink" href="#qward-qaqs-multi-provider-models-cost-estimation-typed-api" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p><strong>25 circuit-footprint quality models</strong>: covers 5 scopes (<code class="docutils literal notranslate"><span class="pre">ibm_fez</span></code>, <code class="docutils literal notranslate"><span class="pre">ibm_kingston</span></code>, <code class="docutils literal notranslate"><span class="pre">Cepheus-1-108Q</span></code>, <code class="docutils literal notranslate"><span class="pre">provider_ibm</span></code> for unseen IBM chips, and <code class="docutils literal notranslate"><span class="pre">pooled</span></code> cross-provider) across 5 targets (<code class="docutils literal notranslate"><span class="pre">success</span></code>, <code class="docutils literal notranslate"><span class="pre">hellinger</span></code>, <code class="docutils literal notranslate"><span class="pre">tvd</span></code>, <code class="docutils literal notranslate"><span class="pre">dsr</span></code>, <code class="docutils literal notranslate"><span class="pre">success_adj</span></code>), all shipped as plain JSON with pure-NumPy inference.</p></li>
+<li><p><strong>Local Rigetti support</strong>: <code class="docutils literal notranslate"><span class="pre">predict()</span></code> evaluates Rigetti (<code class="docutils literal notranslate"><span class="pre">Cepheus-1-108Q</span></code>) via local portable-gate compilation (<code class="docutils literal notranslate"><span class="pre">rx,</span> <span class="pre">ry,</span> <span class="pre">rz,</span> <span class="pre">cx,</span> <span class="pre">x,</span> <span class="pre">h,</span> <span class="pre">id</span></code>) without requiring AWS credentials.</p></li>
+<li><p><strong>Updated IBM RU cost estimation</strong>: <code class="docutils literal notranslate"><span class="pre">predict_cost()</span></code> adds per-chip offsets (<code class="docutils literal notranslate"><span class="pre">ibm_fez</span></code>, <code class="docutils literal notranslate"><span class="pre">ibm_kingston</span></code>, <code class="docutils literal notranslate"><span class="pre">ibm_marrakesh</span></code>, plus unseen-chip fallback), 1,024-shot GBR residual gating, RU = seconds / 60 conversion, and optional <code class="docutils literal notranslate"><span class="pre">price_per_ru</span></code> USD estimates.</p></li>
+<li><p><strong>AWS Braket pricing</strong>: adds deterministic <code class="docutils literal notranslate"><span class="pre">calculate_braket_cost()</span></code> and <code class="docutils literal notranslate"><span class="pre">braket_devices()</span></code> for Rigetti <code class="docutils literal notranslate"><span class="pre">Cepheus-1-108Q</span></code> and IonQ <code class="docutils literal notranslate"><span class="pre">Forte-1</span></code>.</p></li>
+<li><p><strong>Typed ergonomic API</strong>: adds <code class="docutils literal notranslate"><span class="pre">Device</span></code> and <code class="docutils literal notranslate"><span class="pre">Target</span></code> <code class="docutils literal notranslate"><span class="pre">StrEnum</span></code>s, <code class="docutils literal notranslate"><span class="pre">QAQSResult.get()</span></code>, <code class="docutils literal notranslate"><span class="pre">to_dataframe()</span></code>, <code class="docutils literal notranslate"><span class="pre">format_summary()</span></code>, and <code class="docutils literal notranslate"><span class="pre">summary()</span></code>, plus 2-argument <code class="docutils literal notranslate"><span class="pre">model_card(device,</span> <span class="pre">target)</span></code>.</p></li>
+</ul>
+</section>
+</section>
+<section id="version-0-31-1-2026">
+<h2>Version 0.31.1 (2026)<a class="headerlink" href="#version-0-31-1-2026" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>Uses a float32 tolerance when comparing quantum-specific metrics in <code class="docutils literal notranslate"><span class="pre">qward.qaqs</span></code>.</p></li>
+</ul>
+</section>
 <section id="version-0-31-0-qaqs-inference-2026">
 <h2>Version 0.31.0 - QAQS inference (2026)<a class="headerlink" href="#version-0-31-0-qaqs-inference-2026" title="Link to this heading">¶</a></h2>
 <section id="new-qward-qaqs">
@@ -1151,6 +1177,12 @@ range, missing quantum-specific metrics, fake backends and unvalidated shot coun
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">QWARD Changelog</a><ul>
+<li><a class="reference internal" href="#version-1-0-0-first-stable-release-multi-provider-qaqs-inference-2026">Version 1.0.0 - First Stable Release &amp; Multi-Provider QAQS Inference (2026)</a><ul>
+<li><a class="reference internal" href="#first-stable-release">First Stable Release</a></li>
+<li><a class="reference internal" href="#qward-qaqs-multi-provider-models-cost-estimation-typed-api"><code class="docutils literal notranslate"><span class="pre">qward.qaqs</span></code> Multi-Provider Models, Cost Estimation &amp; Typed API</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#version-0-31-1-2026">Version 0.31.1 (2026)</a></li>
 <li><a class="reference internal" href="#version-0-31-0-qaqs-inference-2026">Version 0.31.0 - QAQS inference (2026)</a><ul>
 <li><a class="reference internal" href="#new-qward-qaqs">New: <code class="docutils literal notranslate"><span class="pre">qward.qaqs</span></code></a></li>
 </ul>
@@ -1317,7 +1349,7 @@ range, missing quantum-specific metrics, fake backends and unvalidated shot coun
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=01f34227"></script>
+</div><script src="_static/documentation_options.js?v=8d563738"></script>
     <script src="_static/doctools.js?v=9a2dae69"></script>
     <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>
