@@ -1,5 +1,21 @@
 # QWARD Changelog
 
+## Version 1.0.0 - First Stable Release & Multi-Provider QAQS Inference (2026)
+
+### First Stable Release
+- Promotes `qiskit-qward` to `1.0.0` (`Development Status :: 5 - Production/Stable`).
+- Syncs Sphinx documentation release metadata with `qward/VERSION.txt`.
+
+### `qward.qaqs` Multi-Provider Models, Cost Estimation & Typed API
+- **25 circuit-footprint quality models**: covers 5 scopes (`ibm_fez`, `ibm_kingston`, `Cepheus-1-108Q`, `provider_ibm` for unseen IBM chips, and `pooled` cross-provider) across 5 targets (`success`, `hellinger`, `tvd`, `dsr`, `success_adj`), all shipped as plain JSON with pure-NumPy inference.
+- **Local Rigetti support**: `predict()` evaluates Rigetti (`Cepheus-1-108Q`) via local portable-gate compilation (`rx, ry, rz, cx, x, h, id`) without requiring AWS credentials.
+- **Updated IBM RU cost estimation**: `predict_cost()` adds per-chip offsets (`ibm_fez`, `ibm_kingston`, `ibm_marrakesh`, plus unseen-chip fallback), 1,024-shot GBR residual gating, RU = seconds / 60 conversion, and optional `price_per_ru` USD estimates.
+- **AWS Braket pricing**: adds deterministic `calculate_braket_cost()` and `braket_devices()` for Rigetti `Cepheus-1-108Q` and IonQ `Forte-1`.
+- **Typed ergonomic API**: adds `Device` and `Target` `StrEnum`s, `QAQSResult.get()`, `to_dataframe()`, `format_summary()`, and `summary()`, plus 2-argument `model_card(device, target)`.
+
+## Version 0.31.1 (2026)
+- Uses a float32 tolerance when comparing quantum-specific metrics in `qward.qaqs`.
+
 ## Version 0.31.0 - QAQS inference (2026)
 
 ### New: `qward.qaqs`

@@ -28,7 +28,7 @@ _rootdir = Path(__file__).parent.parent
 sys.path.insert(0, str(_rootdir))
 
 # The full version, including alpha/beta/rc tags
-release = "0.1.0"
+release = (_rootdir / "qward" / "VERSION.txt").read_text(encoding="utf-8").strip()
 # The short X.Y version
 version = ".".join(release.split(".")[:2])
 

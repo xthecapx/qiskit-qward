@@ -72,6 +72,7 @@ setuptools.setup(
     author_email="xthecapx@gmail.com",
     license="Apache-2.0",
     classifiers=[
+        "Development Status :: 5 - Production/Stable",
         "Environment :: Console",
         "Intended Audience :: Developers",
         "Intended Audience :: Science/Research",
