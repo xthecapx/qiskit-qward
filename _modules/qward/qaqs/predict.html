@@ -269,18 +269,32 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">qiskit</span><span class="w"> </span><span class="kn">import</span> <span class="n">QuantumCircuit</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">qward.qaqs</span><span class="w"> </span><span class="kn">import</span> <span class="n">_inference</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">qward.qaqs.footprint</span><span class="w"> </span><span class="kn">import</span> <span class="n">as_row</span><span class="p">,</span> <span class="n">compute_footprint</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">qward.qaqs.footprint</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">as_row</span><span class="p">,</span>
+    <span class="n">compile_circuit</span><span class="p">,</span>
+    <span class="n">compiled_footprint</span><span class="p">,</span>
+    <span class="n">compute_portable_footprint</span><span class="p">,</span>
+    <span class="n">ensure_barrier</span><span class="p">,</span>
+    <span class="n">logical_footprint</span><span class="p">,</span>
+    <span class="n">normalize_ibm_chip_name</span><span class="p">,</span>
+    <span class="n">quantum_specific</span><span class="p">,</span>
+    <span class="n">resolve_braket_backend_name</span><span class="p">,</span>
+    <span class="n">scheduled_duration_seconds</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">qward.qaqs.models</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">CHIPS</span><span class="p">,</span>
-    <span class="n">H1_R2_THRESHOLD</span><span class="p">,</span>
+    <span class="n">IBM_SCOPES</span><span class="p">,</span>
     <span class="n">LOWER_IS_BETTER</span><span class="p">,</span>
     <span class="n">TARGETS</span><span class="p">,</span>
     <span class="n">UNRELIABLE_TARGETS</span><span class="p">,</span>
+    <span class="n">Device</span><span class="p">,</span>
+    <span class="n">braket_devices</span><span class="p">,</span>
     <span class="n">load_model</span><span class="p">,</span>
     <span class="n">model_card</span><span class="p">,</span>
 <span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">qward.metrics.circuit_error_prediction</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_dynamic</span>
 
-<span class="c1">#: Shots the cost model was observed at. Other shot counts are an extrapolation.</span>
+<span class="c1">#: Shots the IBM cost model was observed at. Other shot counts are extrapolated via physical terms.</span>
 <span class="n">VALIDATED_SHOTS</span> <span class="o">=</span> <span class="mi">1024</span>
 <span class="c1">#: IBM's published rule of thumb, for comparison: ~2 s per job plus 350 µs per execution.</span>
 <span class="n">IBM_RULE_OVERHEAD_S</span> <span class="o">=</span> <span class="mf">2.0</span>
@@ -291,7 +305,7 @@
 <a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.QualityPrediction">[docs]</a>
 <span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">QualityPrediction</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Predicted execution quality of one circuit on one chip for one target."""</span>
+<span class="w">    </span><span class="sd">"""Predicted execution quality of one circuit under one model scope and target."""</span>
 
     <span class="n">chip</span><span class="p">:</span> <span class="nb">str</span>
     <span class="n">target</span><span class="p">:</span> <span class="nb">str</span>
@@ -305,6 +319,7 @@
     <span class="n">verdict</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
     <span class="n">higher_is_better</span><span class="p">:</span> <span class="nb">bool</span>
     <span class="n">warnings</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">tuple</span><span class="p">)</span>
+    <span class="n">target_chip</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
 
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">reliable</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
@@ -317,7 +332,7 @@
 <a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.CostPrediction">[docs]</a>
 <span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 <span class="k">class</span><span class="w"> </span><span class="nc">CostPrediction</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Predicted billed QPU time of one job."""</span>
+<span class="w">    </span><span class="sd">"""Predicted IBM Quantum billed QPU time and resource units (1 RU = 1 minute) of one job."""</span>
 
     <span class="n">seconds</span><span class="p">:</span> <span class="nb">float</span>
     <span class="n">resource_units</span><span class="p">:</span> <span class="nb">float</span>
@@ -325,8 +340,35 @@
     <span class="n">shots</span><span class="p">:</span> <span class="nb">int</span>
     <span class="n">ibm_rule_seconds</span><span class="p">:</span> <span class="nb">float</span>
     <span class="n">mae_seconds</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span>
-    <span class="n">warnings</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">tuple</span><span class="p">)</span></div>
+    <span class="n">warnings</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">tuple</span><span class="p">)</span>
+    <span class="n">physical_seconds</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="n">residual_seconds</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="n">residual_applied</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="n">chip</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">unseen_chip</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="n">ibm_rule_billed_seconds</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="n">ibm_rule_resource_units</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span>
+    <span class="n">estimated_usd</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span></div>
 
+
+
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">BraketCost</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exact deterministic AWS Braket on-demand QPU price (``task_usd + shots * shot_usd``)."""</span>
+
+    <span class="n">device</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">name</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">provider</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">region</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">shots</span><span class="p">:</span> <span class="nb">int</span>
+    <span class="n">tasks</span><span class="p">:</span> <span class="nb">int</span>
+    <span class="n">task_usd</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">shot_usd</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">per_task_usd</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">task_fee_total_usd</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">shot_fee_total_usd</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">total_usd</span><span class="p">:</span> <span class="nb">float</span>
+    <span class="n">pricing_url</span><span class="p">:</span> <span class="nb">str</span>
 
 
 <div class="viewcode-block" id="QAQSResult">
@@ -340,6 +382,26 @@
     <span class="n">cost</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">CostPrediction</span><span class="p">]</span>
     <span class="n">backend</span><span class="p">:</span> <span class="nb">str</span>
     <span class="n">warnings</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">tuple</span><span class="p">)</span>
+    <span class="n">braket_cost</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">BraketCost</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">footprints</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">dict</span><span class="p">)</span>
+
+<div class="viewcode-block" id="QAQSResult.get">
+<a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.QAQSResult.get">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">device</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">target</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">QualityPrediction</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Retrieve one quality prediction without building a ``"device/target"`` key.</span>
+
+<span class="sd">        Accepts :class:`Device` / :class:`Target` enums or plain strings, e.g.</span>
+<span class="sd">        ``result.get(Device.IBM_FEZ, Target.SUCCESS)``.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            KeyError: if the requested device/target was not computed in this result.</span>
+<span class="sd">        """</span>
+        <span class="n">key</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">device</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span>
+        <span class="k">if</span> <span class="n">key</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">quality</span><span class="p">:</span>
+            <span class="n">available</span> <span class="o">=</span> <span class="s2">", "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">quality</span><span class="p">))</span>
+            <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Prediction </span><span class="si">{</span><span class="n">key</span><span class="si">!r}</span><span class="s2"> not in result; available: </span><span class="si">{</span><span class="n">available</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">quality</span><span class="p">[</span><span class="n">key</span><span class="p">]</span></div>
+
 
 <div class="viewcode-block" id="QAQSResult.quality_table">
 <a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.QAQSResult.quality_table">[docs]</a>
@@ -348,8 +410,10 @@
         <span class="k">return</span> <span class="p">[</span>
             <span class="p">{</span>
                 <span class="s2">"chip"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">chip</span><span class="p">,</span>
+                <span class="s2">"target_chip"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">target_chip</span><span class="p">,</span>
                 <span class="s2">"target"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">target</span><span class="p">,</span>
                 <span class="s2">"prediction"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">value</span><span class="p">,</span>
+                <span class="s2">"model"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">model</span><span class="p">,</span>
                 <span class="s2">"validation_r2"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">validation_r2</span><span class="p">,</span>
                 <span class="s2">"validation_mae"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">validation_mae</span><span class="p">,</span>
                 <span class="s2">"verdict"</span><span class="p">:</span> <span class="n">q</span><span class="o">.</span><span class="n">verdict</span><span class="p">,</span>
@@ -358,11 +422,109 @@
             <span class="p">}</span>
             <span class="k">for</span> <span class="n">q</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">quality</span><span class="o">.</span><span class="n">values</span><span class="p">()</span>
         <span class="p">]</span></div>
+
+
+<div class="viewcode-block" id="QAQSResult.to_dataframe">
+<a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.QAQSResult.to_dataframe">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">to_dataframe</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">device</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">target</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">full</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Quality predictions as a clean ``pandas.DataFrame``.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            device: optional filter for one scope/device (e.g. ``Device.IBM_FEZ``).</span>
+<span class="sd">            target: optional filter for one target (e.g. ``Target.SUCCESS``).</span>
+<span class="sd">            full: include metadata columns (``target_chip``, ``model``, ``higher_is_better``,</span>
+<span class="sd">                ``warnings``). Defaults to the compact summary columns.</span>
+<span class="sd">        """</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+
+        <span class="n">rows</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">quality_table</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">rows</span> <span class="o">=</span> <span class="p">[</span><span class="n">r</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">rows</span> <span class="k">if</span> <span class="n">r</span><span class="p">[</span><span class="s2">"chip"</span><span class="p">]</span> <span class="o">==</span> <span class="nb">str</span><span class="p">(</span><span class="n">device</span><span class="p">)]</span>
+        <span class="k">if</span> <span class="n">target</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">rows</span> <span class="o">=</span> <span class="p">[</span><span class="n">r</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">rows</span> <span class="k">if</span> <span class="n">r</span><span class="p">[</span><span class="s2">"target"</span><span class="p">]</span> <span class="o">==</span> <span class="nb">str</span><span class="p">(</span><span class="n">target</span><span class="p">)]</span>
+        <span class="n">columns</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="p">[</span>
+                <span class="s2">"chip"</span><span class="p">,</span>
+                <span class="s2">"target_chip"</span><span class="p">,</span>
+                <span class="s2">"target"</span><span class="p">,</span>
+                <span class="s2">"prediction"</span><span class="p">,</span>
+                <span class="s2">"model"</span><span class="p">,</span>
+                <span class="s2">"validation_r2"</span><span class="p">,</span>
+                <span class="s2">"validation_mae"</span><span class="p">,</span>
+                <span class="s2">"verdict"</span><span class="p">,</span>
+                <span class="s2">"higher_is_better"</span><span class="p">,</span>
+                <span class="s2">"warnings"</span><span class="p">,</span>
+            <span class="p">]</span>
+            <span class="k">if</span> <span class="n">full</span>
+            <span class="k">else</span> <span class="p">[</span><span class="s2">"chip"</span><span class="p">,</span> <span class="s2">"target"</span><span class="p">,</span> <span class="s2">"prediction"</span><span class="p">,</span> <span class="s2">"validation_r2"</span><span class="p">,</span> <span class="s2">"validation_mae"</span><span class="p">,</span> <span class="s2">"verdict"</span><span class="p">]</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span><span class="n">rows</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="n">columns</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="QAQSResult.format_summary">
+<a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.QAQSResult.format_summary">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">format_summary</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Render a human-readable summary of quality predictions, costs, and warnings."""</span>
+        <span class="n">qubits</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"qubits"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"a.num_qubits"</span><span class="p">,</span> <span class="s2">"?"</span><span class="p">))</span>
+        <span class="n">two_q</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"b.two_qubit_gates"</span><span class="p">,</span> <span class="s2">"?"</span><span class="p">)</span>
+        <span class="n">depth</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"b.depth"</span><span class="p">,</span> <span class="s2">"?"</span><span class="p">)</span>
+        <span class="n">lines</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="sa">f</span><span class="s2">"QAQS summary (backend=</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">backend</span><span class="si">}</span><span class="s2">, qubits=</span><span class="si">{</span><span class="n">qubits</span><span class="si">}</span><span class="s2">, "</span>
+            <span class="sa">f</span><span class="s2">"2q_gates=</span><span class="si">{</span><span class="n">two_q</span><span class="si">}</span><span class="s2">, depth=</span><span class="si">{</span><span class="n">depth</span><span class="si">}</span><span class="s2">)"</span><span class="p">,</span>
+            <span class="s2">""</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="s1">'device'</span><span class="si">:</span><span class="s2">&lt;16</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="s1">'target'</span><span class="si">:</span><span class="s2">&lt;12</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="s1">'pred'</span><span class="si">:</span><span class="s2">&gt;7</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="s1">'val_r2'</span><span class="si">:</span><span class="s2">&gt;7</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="s1">'val_mae'</span><span class="si">:</span><span class="s2">&gt;8</span><span class="si">}</span><span class="s2">  verdict"</span><span class="p">,</span>
+            <span class="s2">"-"</span> <span class="o">*</span> <span class="mi">66</span><span class="p">,</span>
+        <span class="p">]</span>
+        <span class="k">for</span> <span class="n">q</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">quality</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+            <span class="n">r2_str</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">q</span><span class="o">.</span><span class="n">validation_r2</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="n">q</span><span class="o">.</span><span class="n">validation_r2</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"   -  "</span>
+            <span class="n">mae_str</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">q</span><span class="o">.</span><span class="n">validation_mae</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="n">q</span><span class="o">.</span><span class="n">validation_mae</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">"    -  "</span>
+            <span class="n">verdict_str</span> <span class="o">=</span> <span class="n">q</span><span class="o">.</span><span class="n">verdict</span> <span class="ow">or</span> <span class="s2">"-"</span>
+            <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">q</span><span class="o">.</span><span class="n">chip</span><span class="si">:</span><span class="s2">&lt;16</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">q</span><span class="o">.</span><span class="n">target</span><span class="si">:</span><span class="s2">&lt;12</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">q</span><span class="o">.</span><span class="n">value</span><span class="si">:</span><span class="s2">7.3f</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">r2_str</span><span class="si">:</span><span class="s2">&gt;7</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">mae_str</span><span class="si">:</span><span class="s2">&gt;8</span><span class="si">}</span><span class="s2">  </span><span class="si">{</span><span class="n">verdict_str</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">cost</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">c</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">cost</span>
+            <span class="n">usd</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">", $</span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">estimated_usd</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="n">c</span><span class="o">.</span><span class="n">estimated_usd</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">""</span>
+            <span class="n">chip_label</span> <span class="o">=</span> <span class="n">c</span><span class="o">.</span><span class="n">chip</span> <span class="ow">or</span> <span class="s2">"fallback"</span>
+            <span class="n">lines</span> <span class="o">+=</span> <span class="p">[</span>
+                <span class="s2">""</span><span class="p">,</span>
+                <span class="sa">f</span><span class="s2">"IBM cost (</span><span class="si">{</span><span class="n">chip_label</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">shots</span><span class="si">}</span><span class="s2"> shots): "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">seconds</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> s -&gt; </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">billed_seconds</span><span class="si">}</span><span class="s2"> s billed "</span>
+                <span class="sa">f</span><span class="s2">"(</span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">resource_units</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> RU</span><span class="si">{</span><span class="n">usd</span><span class="si">}</span><span class="s2">; IBM rule </span><span class="si">{</span><span class="n">c</span><span class="o">.</span><span class="n">ibm_rule_seconds</span><span class="si">:</span><span class="s2">.3f</span><span class="si">}</span><span class="s2"> s)"</span><span class="p">,</span>
+            <span class="p">]</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">braket_cost</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">b</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">braket_cost</span>
+            <span class="n">lines</span> <span class="o">+=</span> <span class="p">[</span>
+                <span class="s2">""</span><span class="p">,</span>
+                <span class="sa">f</span><span class="s2">"AWS Braket cost (</span><span class="si">{</span><span class="n">b</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">b</span><span class="o">.</span><span class="n">region</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">b</span><span class="o">.</span><span class="n">tasks</span><span class="si">}</span><span class="s2"> task(s) x </span><span class="si">{</span><span class="n">b</span><span class="o">.</span><span class="n">shots</span><span class="si">}</span><span class="s2"> shots): "</span>
+                <span class="sa">f</span><span class="s2">"$</span><span class="si">{</span><span class="n">b</span><span class="o">.</span><span class="n">total_usd</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> ($</span><span class="si">{</span><span class="n">b</span><span class="o">.</span><span class="n">per_task_usd</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">/task)"</span><span class="p">,</span>
+            <span class="p">]</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">warnings</span><span class="p">:</span>
+            <span class="n">lines</span> <span class="o">+=</span> <span class="p">[</span><span class="s2">""</span><span class="p">,</span> <span class="s2">"Warnings:"</span><span class="p">]</span> <span class="o">+</span> <span class="p">[</span><span class="sa">f</span><span class="s2">"  - </span><span class="si">{</span><span class="n">w</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">w</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">warnings</span><span class="p">]</span>
+        <span class="k">return</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">lines</span><span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="QAQSResult.summary">
+<a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.QAQSResult.summary">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">summary</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"QAQSResult"</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Print a readable summary of predictions and costs, and return ``self`` for chaining."""</span>
+        <span class="nb">print</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">format_summary</span><span class="p">())</span>
+        <span class="k">return</span> <span class="bp">self</span></div>
 </div>
 
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_backend_name</span><span class="p">(</span><span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">backend</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">"Cepheus-1-108Q"</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">resolve_braket_backend_name</span><span class="p">(</span><span class="n">backend</span><span class="p">)</span> <span class="ow">or</span> <span class="n">backend</span>
     <span class="n">name</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">name</span><span class="p">()</span> <span class="k">if</span> <span class="nb">callable</span><span class="p">(</span><span class="n">name</span><span class="p">)</span> <span class="k">else</span> <span class="nb">str</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
 
@@ -391,6 +553,8 @@
             <span class="p">)</span>
     <span class="n">outside</span> <span class="o">=</span> <span class="p">[]</span>
     <span class="k">for</span> <span class="n">column</span> <span class="ow">in</span> <span class="n">features</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">column</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"chip."</span><span class="p">):</span>
+            <span class="k">continue</span>
         <span class="n">bounds</span> <span class="o">=</span> <span class="n">training_range</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">column</span><span class="p">)</span>
         <span class="n">value</span> <span class="o">=</span> <span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">column</span><span class="p">)</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">bounds</span> <span class="ow">or</span> <span class="n">bounds</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"min"</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)):</span>
@@ -413,24 +577,41 @@
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_quality</span><span class="p">(</span>
-    <span class="n">chip</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">target</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">footprint</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">size_notes</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+    <span class="n">chip</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">target</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">footprint</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
+    <span class="n">size_notes</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">target_chip</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">QualityPrediction</span><span class="p">:</span>
-    <span class="n">model</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-    <span class="n">card</span> <span class="o">=</span> <span class="n">model_card</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-    <span class="n">row</span> <span class="o">=</span> <span class="n">as_row</span><span class="p">(</span><span class="nb">dict</span><span class="p">(</span><span class="n">footprint</span><span class="p">),</span> <span class="nb">list</span><span class="p">(</span><span class="n">model</span><span class="p">[</span><span class="s2">"features"</span><span class="p">]))</span>
+    <span class="n">model_id</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span>
+    <span class="n">model</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="n">model_id</span><span class="p">)</span>
+    <span class="n">card</span> <span class="o">=</span> <span class="n">model_card</span><span class="p">(</span><span class="n">model_id</span><span class="p">)</span>
+    <span class="n">row</span> <span class="o">=</span> <span class="n">as_row</span><span class="p">(</span><span class="n">footprint</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">model</span><span class="p">[</span><span class="s2">"features"</span><span class="p">]),</span> <span class="n">target_chip</span><span class="o">=</span><span class="n">target_chip</span><span class="p">)</span>
     <span class="n">value</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span><span class="n">_inference</span><span class="o">.</span><span class="n">predict_quality</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">row</span><span class="p">)[</span><span class="mi">0</span><span class="p">],</span> <span class="o">*</span><span class="n">model</span><span class="p">[</span><span class="s2">"clip"</span><span class="p">]))</span>
     <span class="n">notes</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">size_notes</span><span class="p">)</span>
     <span class="n">qs</span> <span class="o">=</span> <span class="p">[</span><span class="n">f</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">model</span><span class="p">[</span><span class="s2">"features"</span><span class="p">]</span> <span class="k">if</span> <span class="n">f</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"a.quantum_specific."</span><span class="p">)]</span>
     <span class="k">if</span> <span class="n">qs</span> <span class="ow">and</span> <span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"a.quantum_specific_present"</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">)</span> <span class="o">!=</span> <span class="mf">1.0</span><span class="p">:</span>
         <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-            <span class="s2">"quantum-specific metrics are missing (circuit above 8 qubits, dynamic, or PyTorch not installed); "</span>
-            <span class="s2">"the model fills them with the training median"</span>
+            <span class="s2">"quantum-specific metrics are missing (circuit above 8 qubits, dynamic, or PyTorch not "</span>
+            <span class="s2">"installed); the model fills them with the training median"</span>
         <span class="p">)</span>
-    <span class="n">new</span> <span class="o">=</span> <span class="n">card</span><span class="o">.</span><span class="n">same_chip_new_circuits</span> <span class="ow">or</span> <span class="p">{}</span>
     <span class="k">if</span> <span class="n">target</span> <span class="ow">in</span> <span class="n">UNRELIABLE_TARGETS</span><span class="p">:</span>
         <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-            <span class="s2">"DSR predictions missed the thesis threshold (R² &gt;= 0.80) on new circuits; treat as indicative"</span>
+            <span class="s2">"DSR predictions missed the thesis threshold (R² &gt;= 0.80) on new circuits; treat as "</span>
+            <span class="s2">"indicative"</span>
         <span class="p">)</span>
+    <span class="k">if</span> <span class="n">chip</span> <span class="o">==</span> <span class="s2">"pooled"</span> <span class="ow">and</span> <span class="n">target_chip</span> <span class="o">==</span> <span class="s2">"Forte-1"</span><span class="p">:</span>
+        <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+            <span class="s2">"IonQ Forte-1 had only 7 training jobs in the thesis dataset; pooled predictions for "</span>
+            <span class="s2">"Forte-1 are exploratory"</span>
+        <span class="p">)</span>
+    <span class="n">new</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="p">(</span><span class="n">card</span><span class="o">.</span><span class="n">prospective_by_backend</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">target_chip</span><span class="p">)</span> <span class="k">if</span> <span class="n">target_chip</span> <span class="k">else</span> <span class="kc">None</span><span class="p">)</span>
+        <span class="ow">or</span> <span class="n">card</span><span class="o">.</span><span class="n">same_chip_new_circuits</span>
+        <span class="ow">or</span> <span class="n">card</span><span class="o">.</span><span class="n">unseen_chip_new_circuits</span>
+        <span class="ow">or</span> <span class="p">{}</span>
+    <span class="p">)</span>
     <span class="k">return</span> <span class="n">QualityPrediction</span><span class="p">(</span>
         <span class="n">chip</span><span class="o">=</span><span class="n">chip</span><span class="p">,</span>
         <span class="n">target</span><span class="o">=</span><span class="n">target</span><span class="p">,</span>
@@ -438,9 +619,71 @@
         <span class="n">model</span><span class="o">=</span><span class="n">card</span><span class="o">.</span><span class="n">model_name</span><span class="p">,</span>
         <span class="n">validation_r2</span><span class="o">=</span><span class="n">new</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"r2"</span><span class="p">,</span> <span class="n">card</span><span class="o">.</span><span class="n">unseen_circuit_r2</span><span class="p">),</span>
         <span class="n">validation_mae</span><span class="o">=</span><span class="n">new</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"mae"</span><span class="p">,</span> <span class="n">card</span><span class="o">.</span><span class="n">unseen_circuit_mae</span><span class="p">),</span>
-        <span class="n">verdict</span><span class="o">=</span><span class="n">new</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"h1Verdict"</span><span class="p">),</span>
+        <span class="n">verdict</span><span class="o">=</span><span class="n">new</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"h1Verdict"</span><span class="p">,</span> <span class="n">card</span><span class="o">.</span><span class="n">unseen_circuit_verdict</span><span class="p">),</span>
         <span class="n">higher_is_better</span><span class="o">=</span><span class="n">target</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">LOWER_IS_BETTER</span><span class="p">,</span>
         <span class="n">warnings</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">notes</span><span class="p">),</span>
+        <span class="n">target_chip</span><span class="o">=</span><span class="n">target_chip</span> <span class="k">if</span> <span class="n">chip</span> <span class="o">==</span> <span class="s2">"pooled"</span> <span class="k">else</span> <span class="n">chip</span><span class="p">,</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">calculate_braket_cost</span><span class="p">(</span>
+    <span class="n">device</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">,</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">shots</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">VALIDATED_SHOTS</span><span class="p">,</span>
+    <span class="n">tasks</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">BraketCost</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Exact AWS Braket on-demand price: ``tasks * (task_usd + shots * shot_usd)``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        device: :attr:`Device.RIGETTI_CEPHEUS` (``"Cepheus-1-108Q"`` / ``"rigetti"``) or</span>
+<span class="sd">            :attr:`Device.IONQ_FORTE` (``"Forte-1"`` / ``"ionq"``), or the full AWS Braket ARN.</span>
+<span class="sd">        shots: number of shots per quantum task (&gt;= 0).</span>
+<span class="sd">        tasks: number of quantum tasks (&gt;= 1).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ValueError: for IBM/unknown device ids or negative shots / non-positive tasks.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">shots</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"shots must be &gt;= 0, got </span><span class="si">{</span><span class="n">shots</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">tasks</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"tasks must be &gt;= 1, got </span><span class="si">{</span><span class="n">tasks</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="n">devices</span> <span class="o">=</span> <span class="n">braket_devices</span><span class="p">()</span>
+    <span class="k">if</span> <span class="nb">str</span><span class="p">(</span><span class="n">device</span><span class="p">)</span> <span class="ow">in</span> <span class="p">{</span>
+        <span class="n">Device</span><span class="o">.</span><span class="n">IBM_FEZ</span><span class="p">,</span>
+        <span class="n">Device</span><span class="o">.</span><span class="n">IBM_KINGSTON</span><span class="p">,</span>
+        <span class="n">Device</span><span class="o">.</span><span class="n">IBM_MARRAKESH</span><span class="p">,</span>
+        <span class="n">Device</span><span class="o">.</span><span class="n">IBM_SHARED</span><span class="p">,</span>
+    <span class="p">}:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">device</span><span class="si">!r}</span><span class="s2"> is an IBM Quantum device; use predict_cost() for IBM Resource Unit (RU) "</span>
+            <span class="sa">f</span><span class="s2">"pricing, or pass an AWS Braket device (</span><span class="si">{</span><span class="nb">sorted</span><span class="p">(</span><span class="n">devices</span><span class="p">)</span><span class="si">}</span><span class="s2">)."</span>
+        <span class="p">)</span>
+    <span class="n">canonical</span> <span class="o">=</span> <span class="n">resolve_braket_backend_name</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">canonical</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">canonical</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">devices</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Unknown AWS Braket device </span><span class="si">{</span><span class="n">device</span><span class="si">!r}</span><span class="s2">; supported devices: </span><span class="si">{</span><span class="nb">sorted</span><span class="p">(</span><span class="n">devices</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+    <span class="n">dev</span> <span class="o">=</span> <span class="n">devices</span><span class="p">[</span><span class="n">canonical</span><span class="p">]</span>
+    <span class="n">braket_meta</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="s2">"cost/billed_seconds"</span><span class="p">)[</span><span class="s2">"braket"</span><span class="p">]</span>
+    <span class="n">task_usd</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">dev</span><span class="p">[</span><span class="s2">"taskUsd"</span><span class="p">])</span>
+    <span class="n">shot_usd</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">dev</span><span class="p">[</span><span class="s2">"shotUsd"</span><span class="p">])</span>
+    <span class="n">per_task</span> <span class="o">=</span> <span class="n">task_usd</span> <span class="o">+</span> <span class="n">shots</span> <span class="o">*</span> <span class="n">shot_usd</span>
+    <span class="n">task_total</span> <span class="o">=</span> <span class="n">tasks</span> <span class="o">*</span> <span class="n">task_usd</span>
+    <span class="n">shot_total</span> <span class="o">=</span> <span class="n">tasks</span> <span class="o">*</span> <span class="n">shots</span> <span class="o">*</span> <span class="n">shot_usd</span>
+    <span class="k">return</span> <span class="n">BraketCost</span><span class="p">(</span>
+        <span class="n">device</span><span class="o">=</span><span class="n">canonical</span><span class="p">,</span>
+        <span class="n">name</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">dev</span><span class="p">[</span><span class="s2">"name"</span><span class="p">]),</span>
+        <span class="n">provider</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">dev</span><span class="p">[</span><span class="s2">"provider"</span><span class="p">]),</span>
+        <span class="n">region</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">dev</span><span class="p">[</span><span class="s2">"region"</span><span class="p">]),</span>
+        <span class="n">shots</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">shots</span><span class="p">),</span>
+        <span class="n">tasks</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">tasks</span><span class="p">),</span>
+        <span class="n">task_usd</span><span class="o">=</span><span class="n">task_usd</span><span class="p">,</span>
+        <span class="n">shot_usd</span><span class="o">=</span><span class="n">shot_usd</span><span class="p">,</span>
+        <span class="n">per_task_usd</span><span class="o">=</span><span class="n">per_task</span><span class="p">,</span>
+        <span class="n">task_fee_total_usd</span><span class="o">=</span><span class="n">task_total</span><span class="p">,</span>
+        <span class="n">shot_fee_total_usd</span><span class="o">=</span><span class="n">shot_total</span><span class="p">,</span>
+        <span class="n">total_usd</span><span class="o">=</span><span class="n">task_total</span> <span class="o">+</span> <span class="n">shot_total</span><span class="p">,</span>
+        <span class="n">pricing_url</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">braket_meta</span><span class="p">[</span><span class="s2">"pricingUrl"</span><span class="p">]),</span>
     <span class="p">)</span>
 
 
@@ -450,14 +693,36 @@
     <span class="n">footprint</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
     <span class="o">*</span><span class="p">,</span>
     <span class="n">shots</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">VALIDATED_SHOTS</span><span class="p">,</span>
+    <span class="n">chip</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">twirling</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
     <span class="n">dynamical_decoupling</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="n">price_per_ru</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">CostPrediction</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Billed QPU time from a footprint. ``shots`` other than 1,024 are extrapolated."""</span>
+<span class="w">    </span><span class="sd">"""Predict IBM Quantum billed QPU time and resource units (1 RU = 1 minute) from a footprint.</span>
+
+<span class="sd">    Uses per-chip physical per-shot offsets for ``ibm_fez``, ``ibm_kingston`` and</span>
+<span class="sd">    ``ibm_marrakesh`` (falling back to the job-weighted average for unseen IBM chips). The</span>
+<span class="sd">    gradient-boosted residual is applied only at shot counts seen in training (1,024); other shot</span>
+<span class="sd">    counts extrapolate via physical scaling alone.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        footprint: dictionary produced by :func:`compute_footprint`.</span>
+<span class="sd">        shots: number of shots (validated at 1,024; other counts are extrapolated).</span>
+<span class="sd">        chip: optional IBM chip name (e.g. ``"ibm_fez"``, ``"ibm_kingston"``, ``"ibm_marrakesh"``).</span>
+<span class="sd">            Inferred from ``footprint["backend"]`` when omitted.</span>
+<span class="sd">        twirling: whether gate twirling is enabled on the job.</span>
+<span class="sd">        dynamical_decoupling: whether dynamical decoupling is enabled on the job.</span>
+<span class="sd">        price_per_ru: optional USD price per Resource Unit to compute ``estimated_usd``.</span>
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">shots</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"shots must be &gt;= 1, got </span><span class="si">{</span><span class="n">shots</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">price_per_ru</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">price_per_ru</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"price_per_ru must be &gt;= 0, got </span><span class="si">{</span><span class="n">price_per_ru</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
     <span class="n">model</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="s2">"cost/billed_seconds"</span><span class="p">)</span>
+    <span class="n">resolved_chip</span> <span class="o">=</span> <span class="n">normalize_ibm_chip_name</span><span class="p">(</span><span class="n">chip</span> <span class="k">if</span> <span class="n">chip</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"backend"</span><span class="p">))</span>
     <span class="n">dyn</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"dynamic"</span><span class="p">,</span> <span class="kc">False</span><span class="p">))</span>
     <span class="n">duration</span> <span class="o">=</span> <span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"duration_s"</span><span class="p">)</span>
-    <span class="n">values</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">values</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
         <span class="s2">"shots"</span><span class="p">:</span> <span class="n">shots</span><span class="p">,</span>
         <span class="s2">"duration_s"</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="s2">"nan"</span><span class="p">)</span> <span class="k">if</span> <span class="n">duration</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">float</span><span class="p">(</span><span class="n">duration</span><span class="p">),</span>
         <span class="s2">"twirling"</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">twirling</span><span class="p">),</span>
@@ -469,112 +734,281 @@
     <span class="n">out</span> <span class="o">=</span> <span class="n">_inference</span><span class="o">.</span><span class="n">predict_cost</span><span class="p">(</span>
         <span class="n">model</span><span class="p">,</span>
         <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">([</span><span class="nb">float</span><span class="p">(</span><span class="n">v</span><span class="p">)</span> <span class="k">if</span> <span class="n">v</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">float</span><span class="p">(</span><span class="s2">"nan"</span><span class="p">)])</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">values</span><span class="o">.</span><span class="n">items</span><span class="p">()},</span>
+        <span class="n">chips</span><span class="o">=</span><span class="p">[</span><span class="n">resolved_chip</span><span class="p">],</span>
     <span class="p">)</span>
     <span class="n">seconds</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="s2">"billed_seconds"</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span>
-    <span class="n">notes</span> <span class="o">=</span> <span class="p">[]</span>
-    <span class="k">if</span> <span class="n">shots</span> <span class="o">!=</span> <span class="n">VALIDATED_SHOTS</span><span class="p">:</span>
+    <span class="n">physical_seconds</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="s2">"physical"</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span>
+    <span class="n">residual_seconds</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="s2">"residual"</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span>
+    <span class="n">residual_applied</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="s2">"residual_applied"</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span>
+    <span class="n">unseen_chip</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">out</span><span class="p">[</span><span class="s2">"unseen_chip"</span><span class="p">][</span><span class="mi">0</span><span class="p">])</span>
+    <span class="n">seconds_per_ru</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">model</span><span class="p">[</span><span class="s2">"secondsPerRu"</span><span class="p">])</span>
+    <span class="n">resource_units</span> <span class="o">=</span> <span class="n">seconds</span> <span class="o">/</span> <span class="n">seconds_per_ru</span>
+
+    <span class="n">ibm_rule</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"ibmRule"</span><span class="p">,</span> <span class="p">{})</span>
+    <span class="n">rule_overhead</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">ibm_rule</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"overheadSeconds"</span><span class="p">,</span> <span class="n">IBM_RULE_OVERHEAD_S</span><span class="p">))</span>
+    <span class="n">rule_per_exec</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">ibm_rule</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"perExecutionSeconds"</span><span class="p">,</span> <span class="n">IBM_RULE_PER_EXECUTION_S</span><span class="p">))</span>
+    <span class="n">ibm_rule_seconds</span> <span class="o">=</span> <span class="n">rule_overhead</span> <span class="o">+</span> <span class="n">rule_per_exec</span> <span class="o">*</span> <span class="n">shots</span>
+
+    <span class="n">notes</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">residual_applied</span><span class="p">:</span>
         <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"cost was only measured at </span><span class="si">{</span><span class="n">VALIDATED_SHOTS</span><span class="si">}</span><span class="s2"> shots; </span><span class="si">{</span><span class="n">shots</span><span class="si">}</span><span class="s2"> shots follows IBM's usage formula "</span>
-            <span class="s2">"with the fitted per-shot terms and is not validated"</span>
+            <span class="sa">f</span><span class="s2">"cost was only measured at </span><span class="si">{</span><span class="n">VALIDATED_SHOTS</span><span class="si">}</span><span class="s2"> shots; </span><span class="si">{</span><span class="n">shots</span><span class="si">}</span><span class="s2"> shots uses IBM's "</span>
+            <span class="s2">"physical scaling formula without the 1,024-shot residual and is not validated"</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="n">unseen_chip</span><span class="p">:</span>
+        <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"chip </span><span class="si">{</span><span class="n">resolved_chip</span><span class="si">!r}</span><span class="s2"> has no fitted per-shot offset; using the job-weighted "</span>
+            <span class="s2">"fallback constant (may shift billed time by a few milliseconds)"</span>
         <span class="p">)</span>
     <span class="k">if</span> <span class="n">dyn</span><span class="p">:</span>
         <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-            <span class="s2">"dynamic circuits are not scheduled; the scheduled duration is replaced by the training median"</span>
+            <span class="s2">"dynamic circuits are not scheduled; the scheduled duration is replaced by the "</span>
+            <span class="s2">"training median"</span>
         <span class="p">)</span>
     <span class="n">card</span> <span class="o">=</span> <span class="n">model</span><span class="p">[</span><span class="s2">"card"</span><span class="p">]</span>
     <span class="k">return</span> <span class="n">CostPrediction</span><span class="p">(</span>
         <span class="n">seconds</span><span class="o">=</span><span class="n">seconds</span><span class="p">,</span>
-        <span class="n">resource_units</span><span class="o">=</span><span class="n">seconds</span> <span class="o">/</span> <span class="n">model</span><span class="p">[</span><span class="s2">"secondsPerRu"</span><span class="p">],</span>
-        <span class="n">billed_seconds</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">seconds</span> <span class="o">-</span> <span class="mf">1e-9</span><span class="p">)),</span>
-        <span class="n">shots</span><span class="o">=</span><span class="n">shots</span><span class="p">,</span>
-        <span class="n">ibm_rule_seconds</span><span class="o">=</span><span class="n">IBM_RULE_OVERHEAD_S</span> <span class="o">+</span> <span class="n">IBM_RULE_PER_EXECUTION_S</span> <span class="o">*</span> <span class="n">shots</span><span class="p">,</span>
+        <span class="n">resource_units</span><span class="o">=</span><span class="n">resource_units</span><span class="p">,</span>
+        <span class="n">billed_seconds</span><span class="o">=</span><span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">seconds</span> <span class="o">-</span> <span class="mf">1e-9</span><span class="p">))),</span>
+        <span class="n">shots</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">shots</span><span class="p">),</span>
+        <span class="n">ibm_rule_seconds</span><span class="o">=</span><span class="n">ibm_rule_seconds</span><span class="p">,</span>
         <span class="n">mae_seconds</span><span class="o">=</span><span class="n">card</span><span class="p">[</span><span class="s2">"newRunValidation"</span><span class="p">][</span><span class="s2">"all"</span><span class="p">][</span><span class="s2">"maeSeconds"</span><span class="p">],</span>
         <span class="n">warnings</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">notes</span><span class="p">),</span>
+        <span class="n">physical_seconds</span><span class="o">=</span><span class="n">physical_seconds</span><span class="p">,</span>
+        <span class="n">residual_seconds</span><span class="o">=</span><span class="n">residual_seconds</span><span class="p">,</span>
+        <span class="n">residual_applied</span><span class="o">=</span><span class="n">residual_applied</span><span class="p">,</span>
+        <span class="n">chip</span><span class="o">=</span><span class="n">resolved_chip</span><span class="p">,</span>
+        <span class="n">unseen_chip</span><span class="o">=</span><span class="n">unseen_chip</span><span class="p">,</span>
+        <span class="n">ibm_rule_billed_seconds</span><span class="o">=</span><span class="nb">max</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">ibm_rule_seconds</span> <span class="o">-</span> <span class="mf">1e-9</span><span class="p">))),</span>
+        <span class="n">ibm_rule_resource_units</span><span class="o">=</span><span class="n">ibm_rule_seconds</span> <span class="o">/</span> <span class="n">seconds_per_ru</span><span class="p">,</span>
+        <span class="n">estimated_usd</span><span class="o">=</span><span class="p">(</span><span class="n">resource_units</span> <span class="o">*</span> <span class="nb">float</span><span class="p">(</span><span class="n">price_per_ru</span><span class="p">))</span> <span class="k">if</span> <span class="n">price_per_ru</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
     <span class="p">)</span></div>
 
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_resolve_scopes</span><span class="p">(</span>
+    <span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
+    <span class="n">chips</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]],</span>
+    <span class="n">targets</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="nb">bool</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Validate backend, scopes and targets and return ``(braket_name, is_braket, scopes)``."""</span>
+    <span class="n">braket_name</span> <span class="o">=</span> <span class="n">resolve_braket_backend_name</span><span class="p">(</span><span class="n">backend</span><span class="p">)</span>
+    <span class="n">is_braket_mode</span> <span class="o">=</span> <span class="n">backend</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">braket_name</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">is_braket_mode</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Unknown string backend </span><span class="si">{</span><span class="n">backend</span><span class="si">!r}</span><span class="s2">; pass an IBM Qiskit backend (e.g. FakeFez()) "</span>
+            <span class="s2">"or a Braket device name ('Cepheus-1-108Q', 'rigetti', 'Forte-1', 'ionq')."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="n">chips</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">is_braket_mode</span><span class="p">:</span>
+            <span class="n">selected</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="p">(</span><span class="s2">"pooled"</span><span class="p">,)</span> <span class="k">if</span> <span class="n">braket_name</span> <span class="o">==</span> <span class="s2">"Forte-1"</span> <span class="k">else</span> <span class="p">(</span><span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span> <span class="s2">"pooled"</span><span class="p">)</span>
+            <span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">selected</span> <span class="o">=</span> <span class="n">CHIPS</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">selected</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">chips</span><span class="p">)</span>
+    <span class="n">unknown</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">selected</span> <span class="k">if</span> <span class="n">c</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">CHIPS</span><span class="p">]</span> <span class="o">+</span> <span class="p">[</span><span class="n">t</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">targets</span> <span class="k">if</span> <span class="n">t</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">TARGETS</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">unknown</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Unknown chips or targets: </span><span class="si">{</span><span class="n">unknown</span><span class="si">}</span><span class="s2">; use chips </span><span class="si">{</span><span class="n">CHIPS</span><span class="si">}</span><span class="s2"> and targets </span><span class="si">{</span><span class="nb">tuple</span><span class="p">(</span><span class="n">TARGETS</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="n">is_braket_mode</span><span class="p">:</span>
+        <span class="n">needs_ibm</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">selected</span> <span class="k">if</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">IBM_SCOPES</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">needs_ibm</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"IBM model scopes </span><span class="si">{</span><span class="n">needs_ibm</span><span class="si">}</span><span class="s2"> require an IBM backend (e.g. FakeFez() or a real "</span>
+                <span class="s2">"IBM Runtime backend); omit IBM scopes or pass an IBM backend."</span>
+            <span class="p">)</span>
+    <span class="k">return</span> <span class="n">braket_name</span><span class="p">,</span> <span class="n">is_braket_mode</span><span class="p">,</span> <span class="n">selected</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_build_footprints</span><span class="p">(</span>
+    <span class="n">working</span><span class="p">:</span> <span class="n">QuantumCircuit</span><span class="p">,</span>
+    <span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">is_braket_mode</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
+    <span class="n">braket_name</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+    <span class="n">ibm_chip_name</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+    <span class="n">selected_chips</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+    <span class="n">quantum_specific_metrics</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
+    <span class="n">barrier_added</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Compute logical &amp; quantum-specific metrics once, plus IBM ISA / portable footprints."""</span>
+    <span class="n">logical</span> <span class="o">=</span> <span class="n">logical_footprint</span><span class="p">(</span><span class="n">working</span><span class="p">)</span>
+    <span class="n">qs</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">quantum_specific</span><span class="p">(</span><span class="n">working</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">quantum_specific_metrics</span>
+        <span class="k">else</span> <span class="p">{</span><span class="s2">"a.quantum_specific_present"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">}</span>
+    <span class="p">)</span>
+    <span class="n">footprints</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">is_braket_mode</span><span class="p">:</span>
+        <span class="n">isa</span> <span class="o">=</span> <span class="n">compile_circuit</span><span class="p">(</span><span class="n">working</span><span class="p">,</span> <span class="n">backend</span><span class="p">)</span>
+        <span class="n">footprints</span><span class="p">[</span><span class="s2">"ibm_isa"</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="o">**</span><span class="n">logical</span><span class="p">,</span>
+            <span class="o">**</span><span class="n">qs</span><span class="p">,</span>
+            <span class="o">**</span><span class="n">compiled_footprint</span><span class="p">(</span><span class="n">isa</span><span class="p">),</span>
+            <span class="s2">"duration_s"</span><span class="p">:</span> <span class="n">scheduled_duration_seconds</span><span class="p">(</span><span class="n">isa</span><span class="p">,</span> <span class="n">backend</span><span class="p">),</span>
+            <span class="s2">"dynamic"</span><span class="p">:</span> <span class="nb">bool</span><span class="p">(</span><span class="n">is_dynamic</span><span class="p">(</span><span class="n">working</span><span class="p">)),</span>
+            <span class="s2">"qubits"</span><span class="p">:</span> <span class="nb">int</span><span class="p">(</span><span class="n">working</span><span class="o">.</span><span class="n">num_qubits</span><span class="p">),</span>
+            <span class="s2">"barrier_added"</span><span class="p">:</span> <span class="n">barrier_added</span><span class="p">,</span>
+            <span class="s2">"compilation"</span><span class="p">:</span> <span class="s2">"ibm_isa"</span><span class="p">,</span>
+            <span class="s2">"backend"</span><span class="p">:</span> <span class="n">ibm_chip_name</span><span class="p">,</span>
+        <span class="p">}</span>
+    <span class="k">if</span> <span class="n">is_braket_mode</span> <span class="ow">or</span> <span class="p">(</span><span class="s2">"Cepheus-1-108Q"</span> <span class="ow">in</span> <span class="n">selected_chips</span><span class="p">):</span>
+        <span class="n">portable_fp</span> <span class="o">=</span> <span class="n">compute_portable_footprint</span><span class="p">(</span>
+            <span class="n">working</span><span class="p">,</span>
+            <span class="n">quantum_specific_metrics</span><span class="o">=</span><span class="n">quantum_specific_metrics</span><span class="p">,</span>
+            <span class="n">add_barrier</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+            <span class="n">backend_name</span><span class="o">=</span><span class="n">braket_name</span> <span class="ow">or</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span>
+            <span class="n">logical</span><span class="o">=</span><span class="n">logical</span><span class="p">,</span>
+            <span class="n">qs</span><span class="o">=</span><span class="n">qs</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">portable_fp</span><span class="p">[</span><span class="s2">"barrier_added"</span><span class="p">]</span> <span class="o">=</span> <span class="n">barrier_added</span>
+        <span class="n">footprints</span><span class="p">[</span><span class="s2">"portable_basis"</span><span class="p">]</span> <span class="o">=</span> <span class="n">portable_fp</span>
+    <span class="k">return</span> <span class="n">footprints</span>
 
 
 <div class="viewcode-block" id="predict">
 <a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.predict.predict">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">predict</span><span class="p">(</span>
     <span class="n">circuit</span><span class="p">:</span> <span class="n">QuantumCircuit</span><span class="p">,</span>
-    <span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
+    <span class="n">backend</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
-    <span class="n">chips</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">CHIPS</span><span class="p">,</span>
+    <span class="n">chips</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">targets</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">TARGETS</span><span class="p">),</span>
+    <span class="n">target_chip</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">cost</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
     <span class="n">shots</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">VALIDATED_SHOTS</span><span class="p">,</span>
     <span class="n">twirling</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
     <span class="n">dynamical_decoupling</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+    <span class="n">price_per_ru</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">tasks</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
     <span class="n">quantum_specific_metrics</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
     <span class="n">add_barrier</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">QAQSResult</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Predict execution quality and billed cost of ``circuit`` before running it.</span>
 
+<span class="sd">    Supports both IBM Quantum backends (real or fake, e.g. ``FakeFez()``) and Rigetti / AWS</span>
+<span class="sd">    Braket targets (``backend="Cepheus-1-108Q"``, ``"rigetti"``, or ``backend=None``). Rigetti</span>
+<span class="sd">    models compile locally to portable Qiskit gates and require no AWS credentials.</span>
+
 <span class="sd">    Args:</span>
 <span class="sd">        circuit: the logical circuit (measurements included).</span>
-<span class="sd">        backend: the backend to compile for; a real IBM backend or a fake one such as</span>
-<span class="sd">            ``FakeFez()``. The footprint depends on the compiled circuit, so a real backend</span>
-<span class="sd">            reproduces what will run; a fake backend is close but not identical.</span>
-<span class="sd">        chips: which chip models to use, from ``("ibm_fez", "ibm_kingston")``.</span>
-<span class="sd">        targets: quality targets, from ``("success", "hellinger", "tvd", "dsr")``.</span>
-<span class="sd">        cost: also predict billed time.</span>
-<span class="sd">        shots: shots for the cost estimate (validated only at 1,024).</span>
-<span class="sd">        twirling / dynamical_decoupling: the runtime options of the job (cost only).</span>
-<span class="sd">        quantum_specific_metrics: compute the PyTorch-based metrics when possible. Needs</span>
-<span class="sd">            ``pip install "qiskit-qward[torch]"``; slow above 6 qubits.</span>
-<span class="sd">        add_barrier: add one barrier before the final measurements when the circuit has none.</span>
-<span class="sd">            Every training circuit had one and the footprint is sensitive to it; without it the</span>
-<span class="sd">            predictions are usually out of range. Set to ``False`` to predict the circuit as given.</span>
+<span class="sd">        backend: an IBM Qiskit backend (real or fake like ``FakeFez()``), a Braket device name</span>
+<span class="sd">            (``"Cepheus-1-108Q"``, ``"rigetti"``, ``"Forte-1"``, ``"ionq"``), or ``None`` (runs</span>
+<span class="sd">            Rigetti / portable-basis models locally).</span>
+<span class="sd">        chips: which model scopes to run, from ``("ibm_fez", "ibm_kingston", "Cepheus-1-108Q",</span>
+<span class="sd">            "provider_ibm", "pooled")``. Defaults to all 5 scopes when an IBM backend is given,</span>
+<span class="sd">            ``("Cepheus-1-108Q", "pooled")`` for Rigetti / ``None``, or ``("pooled",)`` for IonQ.</span>
+<span class="sd">        targets: quality targets, from ``("success", "hellinger", "tvd", "dsr", "success_adj")``.</span>
+<span class="sd">        target_chip: chip identifier passed to the ``pooled`` model's one-hot chip indicators</span>
+<span class="sd">            (inferred from ``backend`` when omitted; unseen chips such as ``"ibm_marrakesh"``</span>
+<span class="sd">            set all indicators to 0).</span>
+<span class="sd">        cost: also compute execution cost (IBM RU prediction for IBM backends, exact AWS Braket</span>
+<span class="sd">            USD price when Rigetti / Braket is targeted).</span>
+<span class="sd">        shots: shots for cost estimation (IBM cost validated at 1,024; Braket price is exact).</span>
+<span class="sd">        twirling: whether IBM gate twirling is enabled (IBM cost only).</span>
+<span class="sd">        dynamical_decoupling: whether IBM dynamical decoupling is enabled (IBM cost only).</span>
+<span class="sd">        price_per_ru: optional USD price per IBM Resource Unit.</span>
+<span class="sd">        tasks: number of AWS Braket quantum tasks for ``braket_cost``.</span>
+<span class="sd">        quantum_specific_metrics: compute PyTorch-based metrics when possible (up to 8 qubits).</span>
+<span class="sd">        add_barrier: add one barrier before final measurements when none is present.</span>
 
 <span class="sd">    Raises:</span>
-<span class="sd">        ValueError: for unknown chips or targets, or if the circuit compiles to no gates.</span>
+<span class="sd">        ValueError: for unknown scopes/targets, IBM scopes requested without an IBM backend,</span>
+<span class="sd">            or circuits that compile to no gates.</span>
 <span class="sd">    """</span>
-    <span class="n">unknown</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">chips</span> <span class="k">if</span> <span class="n">c</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">CHIPS</span><span class="p">]</span> <span class="o">+</span> <span class="p">[</span><span class="n">t</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">targets</span> <span class="k">if</span> <span class="n">t</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">TARGETS</span><span class="p">]</span>
-    <span class="k">if</span> <span class="n">unknown</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"Unknown chips or targets: </span><span class="si">{</span><span class="n">unknown</span><span class="si">}</span><span class="s2">; use chips </span><span class="si">{</span><span class="n">CHIPS</span><span class="si">}</span><span class="s2"> and targets </span><span class="si">{</span><span class="nb">tuple</span><span class="p">(</span><span class="n">TARGETS</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
-        <span class="p">)</span>
-    <span class="n">footprint</span> <span class="o">=</span> <span class="n">compute_footprint</span><span class="p">(</span>
-        <span class="n">circuit</span><span class="p">,</span>
-        <span class="n">backend</span><span class="p">,</span>
-        <span class="n">quantum_specific_metrics</span><span class="o">=</span><span class="n">quantum_specific_metrics</span><span class="p">,</span>
-        <span class="n">add_barrier</span><span class="o">=</span><span class="n">add_barrier</span><span class="p">,</span>
-    <span class="p">)</span>
+    <span class="n">braket_name</span><span class="p">,</span> <span class="n">is_braket_mode</span><span class="p">,</span> <span class="n">selected_chips</span> <span class="o">=</span> <span class="n">_resolve_scopes</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="n">chips</span><span class="p">,</span> <span class="n">targets</span><span class="p">)</span>
+    <span class="n">working</span><span class="p">,</span> <span class="n">barrier_added</span> <span class="o">=</span> <span class="n">ensure_barrier</span><span class="p">(</span><span class="n">circuit</span><span class="p">)</span> <span class="k">if</span> <span class="n">add_barrier</span> <span class="k">else</span> <span class="p">(</span><span class="n">circuit</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span>
+    <span class="n">name</span> <span class="o">=</span> <span class="n">_backend_name</span><span class="p">(</span><span class="n">backend</span><span class="p">)</span>
+    <span class="n">ibm_chip_name</span> <span class="o">=</span> <span class="kc">None</span> <span class="k">if</span> <span class="n">is_braket_mode</span> <span class="k">else</span> <span class="n">normalize_ibm_chip_name</span><span class="p">(</span><span class="n">backend</span><span class="p">)</span>
+
     <span class="n">notes</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
-    <span class="k">if</span> <span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"barrier_added"</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">barrier_added</span><span class="p">:</span>
         <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
             <span class="s2">"no barrier found: added one before the final measurements, as in every training "</span>
             <span class="s2">"circuit (the footprint is sensitive to it; pass add_barrier=False to predict the "</span>
             <span class="s2">"circuit as given)"</span>
         <span class="p">)</span>
-    <span class="n">name</span> <span class="o">=</span> <span class="n">_backend_name</span><span class="p">(</span><span class="n">backend</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">name</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"fake"</span><span class="p">):</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">is_braket_mode</span> <span class="ow">and</span> <span class="n">name</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"fake"</span><span class="p">):</span>
         <span class="n">notes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
-            <span class="s2">"compiled for a fake backend: two-qubit gate counts matched the real chips in validation, "</span>
-            <span class="s2">"but compiled depth can differ by up to ~12%; use a real backend for the closest footprint"</span>
+            <span class="s2">"compiled for a fake backend: two-qubit gate counts matched the real chips in "</span>
+            <span class="s2">"validation, but compiled depth can differ by up to ~12%; use a real backend for "</span>
+            <span class="s2">"the closest footprint"</span>
         <span class="p">)</span>
+
+    <span class="n">footprints</span> <span class="o">=</span> <span class="n">_build_footprints</span><span class="p">(</span>
+        <span class="n">working</span><span class="p">,</span>
+        <span class="n">backend</span><span class="p">,</span>
+        <span class="n">is_braket_mode</span><span class="o">=</span><span class="n">is_braket_mode</span><span class="p">,</span>
+        <span class="n">braket_name</span><span class="o">=</span><span class="n">braket_name</span><span class="p">,</span>
+        <span class="n">ibm_chip_name</span><span class="o">=</span><span class="n">ibm_chip_name</span><span class="p">,</span>
+        <span class="n">selected_chips</span><span class="o">=</span><span class="n">selected_chips</span><span class="p">,</span>
+        <span class="n">quantum_specific_metrics</span><span class="o">=</span><span class="n">quantum_specific_metrics</span><span class="p">,</span>
+        <span class="n">barrier_added</span><span class="o">=</span><span class="n">barrier_added</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">primary_footprint</span> <span class="o">=</span> <span class="n">footprints</span><span class="p">[</span><span class="s2">"portable_basis"</span><span class="p">]</span> <span class="k">if</span> <span class="n">is_braket_mode</span> <span class="k">else</span> <span class="n">footprints</span><span class="p">[</span><span class="s2">"ibm_isa"</span><span class="p">]</span>
+    <span class="n">resolved_pooled_chip</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">target_chip</span>
+        <span class="k">if</span> <span class="n">target_chip</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="k">else</span> <span class="p">((</span><span class="n">braket_name</span> <span class="ow">or</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">)</span> <span class="k">if</span> <span class="n">is_braket_mode</span> <span class="k">else</span> <span class="n">ibm_chip_name</span><span class="p">)</span>
+    <span class="p">)</span>
+
     <span class="n">quality</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">QualityPrediction</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
-    <span class="k">for</span> <span class="n">chip</span> <span class="ow">in</span> <span class="n">chips</span><span class="p">:</span>
-        <span class="k">for</span> <span class="n">target</span> <span class="ow">in</span> <span class="n">targets</span><span class="p">:</span>
-            <span class="n">model</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-            <span class="n">size</span> <span class="o">=</span> <span class="n">_range_warnings</span><span class="p">(</span>
-                <span class="n">footprint</span><span class="p">,</span> <span class="n">model</span><span class="p">[</span><span class="s2">"features"</span><span class="p">],</span> <span class="n">model_card</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span><span class="o">.</span><span class="n">training_range</span>
+    <span class="k">for</span> <span class="n">scope</span> <span class="ow">in</span> <span class="n">selected_chips</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">scope</span> <span class="o">==</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">:</span>
+            <span class="n">fp</span><span class="p">,</span> <span class="n">scope_target_chip</span> <span class="o">=</span> <span class="n">footprints</span><span class="p">[</span><span class="s2">"portable_basis"</span><span class="p">],</span> <span class="s2">"Cepheus-1-108Q"</span>
+        <span class="k">elif</span> <span class="n">scope</span> <span class="o">==</span> <span class="s2">"pooled"</span><span class="p">:</span>
+            <span class="n">use_portable</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="n">resolved_pooled_chip</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span> <span class="s2">"Forte-1"</span><span class="p">}</span>
+                <span class="ow">and</span> <span class="s2">"portable_basis"</span> <span class="ow">in</span> <span class="n">footprints</span>
             <span class="p">)</span>
-            <span class="n">quality</span><span class="p">[</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">]</span> <span class="o">=</span> <span class="n">_quality</span><span class="p">(</span><span class="n">chip</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="n">footprint</span><span class="p">,</span> <span class="n">size</span><span class="p">)</span>
+            <span class="n">fp</span> <span class="o">=</span> <span class="n">footprints</span><span class="p">[</span><span class="s2">"portable_basis"</span><span class="p">]</span> <span class="k">if</span> <span class="n">use_portable</span> <span class="k">else</span> <span class="n">primary_footprint</span>
+            <span class="n">scope_target_chip</span> <span class="o">=</span> <span class="n">resolved_pooled_chip</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">fp</span> <span class="o">=</span> <span class="n">footprints</span><span class="p">[</span><span class="s2">"ibm_isa"</span><span class="p">]</span>
+            <span class="n">scope_target_chip</span> <span class="o">=</span> <span class="n">ibm_chip_name</span> <span class="k">if</span> <span class="n">scope</span> <span class="o">==</span> <span class="s2">"provider_ibm"</span> <span class="k">else</span> <span class="n">scope</span>
+        <span class="k">for</span> <span class="n">target</span> <span class="ow">in</span> <span class="n">targets</span><span class="p">:</span>
+            <span class="n">model</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">scope</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+            <span class="n">size_notes</span> <span class="o">=</span> <span class="n">_range_warnings</span><span class="p">(</span>
+                <span class="n">fp</span><span class="p">,</span> <span class="n">model</span><span class="p">[</span><span class="s2">"features"</span><span class="p">],</span> <span class="n">model_card</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">scope</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span><span class="o">.</span><span class="n">training_range</span>
+            <span class="p">)</span>
+            <span class="n">quality</span><span class="p">[</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">scope</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span><span class="p">]</span> <span class="o">=</span> <span class="n">_quality</span><span class="p">(</span>
+                <span class="n">scope</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="n">fp</span><span class="p">,</span> <span class="n">size_notes</span><span class="p">,</span> <span class="n">target_chip</span><span class="o">=</span><span class="n">scope_target_chip</span>
+            <span class="p">)</span>
+
     <span class="n">cost_prediction</span> <span class="o">=</span> <span class="p">(</span>
         <span class="n">predict_cost</span><span class="p">(</span>
-            <span class="n">footprint</span><span class="p">,</span> <span class="n">shots</span><span class="o">=</span><span class="n">shots</span><span class="p">,</span> <span class="n">twirling</span><span class="o">=</span><span class="n">twirling</span><span class="p">,</span> <span class="n">dynamical_decoupling</span><span class="o">=</span><span class="n">dynamical_decoupling</span>
+            <span class="n">footprints</span><span class="p">[</span><span class="s2">"ibm_isa"</span><span class="p">],</span>
+            <span class="n">shots</span><span class="o">=</span><span class="n">shots</span><span class="p">,</span>
+            <span class="n">chip</span><span class="o">=</span><span class="n">ibm_chip_name</span><span class="p">,</span>
+            <span class="n">twirling</span><span class="o">=</span><span class="n">twirling</span><span class="p">,</span>
+            <span class="n">dynamical_decoupling</span><span class="o">=</span><span class="n">dynamical_decoupling</span><span class="p">,</span>
+            <span class="n">price_per_ru</span><span class="o">=</span><span class="n">price_per_ru</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="k">if</span> <span class="n">cost</span>
+        <span class="k">if</span> <span class="n">cost</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">is_braket_mode</span>
         <span class="k">else</span> <span class="kc">None</span>
     <span class="p">)</span>
+    <span class="n">braket_device</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="p">(</span><span class="n">braket_name</span> <span class="ow">or</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">is_braket_mode</span>
+        <span class="k">else</span> <span class="p">(</span><span class="s2">"Cepheus-1-108Q"</span> <span class="k">if</span> <span class="s2">"Cepheus-1-108Q"</span> <span class="ow">in</span> <span class="n">selected_chips</span> <span class="k">else</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="p">)</span>
+    <span class="n">braket_prediction</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">calculate_braket_cost</span><span class="p">(</span><span class="n">braket_device</span><span class="p">,</span> <span class="n">shots</span><span class="o">=</span><span class="n">shots</span><span class="p">,</span> <span class="n">tasks</span><span class="o">=</span><span class="n">tasks</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">cost</span> <span class="ow">and</span> <span class="n">braket_device</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="k">else</span> <span class="kc">None</span>
+    <span class="p">)</span>
+
     <span class="k">return</span> <span class="n">QAQSResult</span><span class="p">(</span>
-        <span class="n">footprint</span><span class="o">=</span><span class="n">footprint</span><span class="p">,</span>
+        <span class="n">footprint</span><span class="o">=</span><span class="n">primary_footprint</span><span class="p">,</span>
         <span class="n">quality</span><span class="o">=</span><span class="n">quality</span><span class="p">,</span>
         <span class="n">cost</span><span class="o">=</span><span class="n">cost_prediction</span><span class="p">,</span>
         <span class="n">backend</span><span class="o">=</span><span class="n">name</span><span class="p">,</span>
         <span class="n">warnings</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">notes</span><span class="p">),</span>
+        <span class="n">braket_cost</span><span class="o">=</span><span class="n">braket_prediction</span><span class="p">,</span>
+        <span class="n">footprints</span><span class="o">=</span><span class="n">footprints</span><span class="p">,</span>
     <span class="p">)</span></div>
 
 </pre></div>

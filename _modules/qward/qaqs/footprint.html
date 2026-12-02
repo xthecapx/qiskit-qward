@@ -260,22 +260,32 @@
 <span></span><span class="sd">"""Pre-runtime circuit footprint used by the QAQS models.</span>
 
 <span class="sd">The footprint is the set of metrics computed from a circuit *before* it runs: the logical</span>
-<span class="sd">circuit (group ``a``) and the circuit compiled for a backend (group ``b``). Column names follow</span>
-<span class="sd">the QAQS dataset (``a.StructuralMetrics.effort``, ``b.depth``, ...), so a footprint computed</span>
-<span class="sd">here is directly comparable with the thesis data.</span>
+<span class="sd">circuit (group ``a``) and the compiled circuit (group ``b``). Column names follow the QAQS</span>
+<span class="sd">dataset (``a.StructuralMetrics.effort``, ``b.depth``, ...), so a footprint computed here is</span>
+<span class="sd">directly comparable with the thesis data.</span>
 
-<span class="sd">Quantum-specific metrics (``a.quantum_specific.magic`` and ``coherence``) need PyTorch and take</span>
-<span class="sd">seconds at 6 qubits and over a minute at 8. They are optional; without them the models that use</span>
-<span class="sd">them see a missing value, exactly like circuits above 8 qubits in the training data.</span>
+<span class="sd">Two compilation policies are supported, matching the thesis training data:</span>
+
+<span class="sd">* **IBM ISA** (:func:`compile_circuit`): Qiskit preset pass manager targeting an IBM backend</span>
+<span class="sd">  (real or fake) at optimization level 3, seed 11, with ALAP scheduling for static circuits.</span>
+<span class="sd">* **Portable basis** (:func:`compile_portable_circuit`): Qiskit transpilation to</span>
+<span class="sd">  ``["rx", "ry", "rz", "cx", "x", "h", "id"]`` at optimization level 3, seed 11, with barriers</span>
+<span class="sd">  stripped after optimization. This matches the submitted circuit representation used to train</span>
+<span class="sd">  the Rigetti ``Cepheus-1-108Q`` models and needs no AWS credentials.</span>
+
+<span class="sd">Quantum-specific metrics (``a.quantum_specific.magic``, ``coherence``, ``sensitivity``,</span>
+<span class="sd">``entanglement_ratio``) need PyTorch and take seconds at 6 qubits and over a minute at 8. They</span>
+<span class="sd">are optional; without them the models that use them see a missing value, exactly like circuits</span>
+<span class="sd">above 8 qubits in the training data.</span>
 <span class="sd">"""</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">qiskit</span><span class="w"> </span><span class="kn">import</span> <span class="n">QuantumCircuit</span><span class="p">,</span> <span class="n">QuantumRegister</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">qiskit</span><span class="w"> </span><span class="kn">import</span> <span class="n">QuantumCircuit</span><span class="p">,</span> <span class="n">QuantumRegister</span><span class="p">,</span> <span class="n">transpile</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">qiskit.transpiler</span><span class="w"> </span><span class="kn">import</span> <span class="n">generate_preset_pass_manager</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">qward.metrics</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -296,6 +306,58 @@
 <span class="c1">#: Compilation settings of every training collection.</span>
 <span class="n">OPTIMIZATION_LEVEL</span> <span class="o">=</span> <span class="mi">3</span>
 <span class="n">SEED_TRANSPILER</span> <span class="o">=</span> <span class="mi">11</span>
+<span class="c1">#: Portable gate basis used for AWS Braket (Rigetti Cepheus-1-108Q / IonQ Forte-1) compilation.</span>
+<span class="n">PORTABLE_BASIS_GATES</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"rx"</span><span class="p">,</span> <span class="s2">"ry"</span><span class="p">,</span> <span class="s2">"rz"</span><span class="p">,</span> <span class="s2">"cx"</span><span class="p">,</span> <span class="s2">"x"</span><span class="p">,</span> <span class="s2">"h"</span><span class="p">,</span> <span class="s2">"id"</span><span class="p">)</span>
+
+<span class="n">_BRAKET_BACKEND_ALIASES</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"cepheus-1-108q"</span><span class="p">:</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span>
+    <span class="s2">"cepheus"</span><span class="p">:</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span>
+    <span class="s2">"rigetti"</span><span class="p">:</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span>
+    <span class="s2">"arn:aws:braket:us-west-1::device/qpu/rigetti/cepheus-1-108q"</span><span class="p">:</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span>
+    <span class="s2">"forte-1"</span><span class="p">:</span> <span class="s2">"Forte-1"</span><span class="p">,</span>
+    <span class="s2">"forte"</span><span class="p">:</span> <span class="s2">"Forte-1"</span><span class="p">,</span>
+    <span class="s2">"ionq"</span><span class="p">:</span> <span class="s2">"Forte-1"</span><span class="p">,</span>
+    <span class="s2">"arn:aws:braket:us-east-1::device/qpu/ionq/forte-1"</span><span class="p">:</span> <span class="s2">"Forte-1"</span><span class="p">,</span>
+<span class="p">}</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">resolve_braket_backend_name</span><span class="p">(</span><span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Return canonical Braket device id (``"Cepheus-1-108Q"`` / ``"Forte-1"``) or ``None``."""</span>
+    <span class="k">if</span> <span class="n">backend</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="n">key</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">_BRAKET_BACKEND_ALIASES</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+    <span class="n">raw</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="n">text</span> <span class="o">=</span> <span class="n">raw</span><span class="p">()</span> <span class="k">if</span> <span class="nb">callable</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span> <span class="k">if</span> <span class="n">raw</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">""</span><span class="p">)</span>
+    <span class="n">lower</span> <span class="o">=</span> <span class="n">text</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">lower</span> <span class="ow">in</span> <span class="n">_BRAKET_BACKEND_ALIASES</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">_BRAKET_BACKEND_ALIASES</span><span class="p">[</span><span class="n">lower</span><span class="p">]</span>
+    <span class="k">if</span> <span class="s2">"cepheus"</span> <span class="ow">in</span> <span class="n">lower</span> <span class="ow">or</span> <span class="s2">"rigetti"</span> <span class="ow">in</span> <span class="n">lower</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">"Cepheus-1-108Q"</span>
+    <span class="k">if</span> <span class="s2">"forte"</span> <span class="ow">in</span> <span class="n">lower</span> <span class="ow">or</span> <span class="s2">"ionq"</span> <span class="ow">in</span> <span class="n">lower</span><span class="p">:</span>
+        <span class="k">return</span> <span class="s2">"Forte-1"</span>
+    <span class="k">return</span> <span class="kc">None</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">normalize_ibm_chip_name</span><span class="p">(</span><span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Map real or fake IBM backend names to canonical chip ids (e.g. ``fake_fez`` -&gt; ``ibm_fez``)."""</span>
+    <span class="k">if</span> <span class="n">backend</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+            <span class="n">low</span> <span class="o">=</span> <span class="n">backend</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">low</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"fake_"</span><span class="p">):</span>
+                <span class="k">return</span> <span class="s2">"ibm_"</span> <span class="o">+</span> <span class="n">low</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="s2">"fake_"</span><span class="p">)</span> <span class="p">:]</span>
+            <span class="k">if</span> <span class="n">low</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"ibm_"</span><span class="p">):</span>
+                <span class="k">return</span> <span class="n">low</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">raw</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="n">text</span> <span class="o">=</span> <span class="n">raw</span><span class="p">()</span> <span class="k">if</span> <span class="nb">callable</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span> <span class="k">else</span> <span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span> <span class="k">if</span> <span class="n">raw</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="s2">""</span><span class="p">)</span>
+    <span class="n">low</span> <span class="o">=</span> <span class="n">text</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">low</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"fake_"</span><span class="p">):</span>
+        <span class="k">return</span> <span class="s2">"ibm_"</span> <span class="o">+</span> <span class="n">low</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="s2">"fake_"</span><span class="p">)</span> <span class="p">:]</span>
+    <span class="k">if</span> <span class="n">low</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"ibm_"</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">low</span>
+    <span class="k">return</span> <span class="n">low</span> <span class="ow">or</span> <span class="kc">None</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">compact_isa</span><span class="p">(</span><span class="n">isa</span><span class="p">:</span> <span class="n">QuantumCircuit</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">QuantumCircuit</span><span class="p">:</span>
@@ -459,7 +521,7 @@
 <div class="viewcode-block" id="compile_circuit">
 <a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.footprint.compile_circuit">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">compile_circuit</span><span class="p">(</span><span class="n">circuit</span><span class="p">:</span> <span class="n">QuantumCircuit</span><span class="p">,</span> <span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">QuantumCircuit</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Compile like every training collection: optimization level 3, seed 11, ALAP scheduling.</span>
+<span class="w">    </span><span class="sd">"""Compile for an IBM backend: optimization level 3, seed 11, ALAP scheduling.</span>
 
 <span class="sd">    Dynamic circuits are compiled without scheduling (as in the training data).</span>
 <span class="sd">    """</span>
@@ -471,6 +533,22 @@
     <span class="p">)</span>
     <span class="k">return</span> <span class="n">manager</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">circuit</span><span class="p">)</span></div>
 
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">compile_portable_circuit</span><span class="p">(</span><span class="n">circuit</span><span class="p">:</span> <span class="n">QuantumCircuit</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">QuantumCircuit</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Compile to the portable Braket basis (Rigetti / IonQ): opt level 3, seed 11.</span>
+
+<span class="sd">    Barriers are retained during transpilation (preventing mirror circuits from cancelling) and</span>
+<span class="sd">    stripped immediately afterwards, matching the thesis AWS Braket campaign pipeline.</span>
+<span class="sd">    """</span>
+    <span class="n">compiled</span> <span class="o">=</span> <span class="n">transpile</span><span class="p">(</span>
+        <span class="n">circuit</span><span class="p">,</span>
+        <span class="n">basis_gates</span><span class="o">=</span><span class="nb">list</span><span class="p">(</span><span class="n">PORTABLE_BASIS_GATES</span><span class="p">),</span>
+        <span class="n">optimization_level</span><span class="o">=</span><span class="n">OPTIMIZATION_LEVEL</span><span class="p">,</span>
+        <span class="n">seed_transpiler</span><span class="o">=</span><span class="n">SEED_TRANSPILER</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">compiled</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="p">[</span><span class="n">item</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">compiled</span><span class="o">.</span><span class="n">data</span> <span class="k">if</span> <span class="n">item</span><span class="o">.</span><span class="n">operation</span><span class="o">.</span><span class="n">name</span> <span class="o">!=</span> <span class="s2">"barrier"</span><span class="p">]</span>
+    <span class="k">return</span> <span class="n">compiled</span>
 
 
 <div class="viewcode-block" id="scheduled_duration_seconds">
@@ -501,20 +579,71 @@
 
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">compute_portable_footprint</span><span class="p">(</span>
+    <span class="n">circuit</span><span class="p">:</span> <span class="n">QuantumCircuit</span><span class="p">,</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">quantum_specific_metrics</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+    <span class="n">add_barrier</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+    <span class="n">backend_name</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span>
+    <span class="n">logical</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">qs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Footprint compiled to portable gates for Rigetti / AWS Braket models (no backend needed)."""</span>
+    <span class="n">barrier_added</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="k">if</span> <span class="n">add_barrier</span><span class="p">:</span>
+        <span class="n">circuit</span><span class="p">,</span> <span class="n">barrier_added</span> <span class="o">=</span> <span class="n">ensure_barrier</span><span class="p">(</span><span class="n">circuit</span><span class="p">)</span>
+    <span class="n">compiled</span> <span class="o">=</span> <span class="n">compile_portable_circuit</span><span class="p">(</span><span class="n">circuit</span><span class="p">)</span>
+    <span class="n">footprint</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="n">footprint</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">logical</span> <span class="k">if</span> <span class="n">logical</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">logical_footprint</span><span class="p">(</span><span class="n">circuit</span><span class="p">))</span>
+    <span class="k">if</span> <span class="n">qs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">footprint</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">qs</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">footprint</span><span class="o">.</span><span class="n">update</span><span class="p">(</span>
+            <span class="n">quantum_specific</span><span class="p">(</span><span class="n">circuit</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">quantum_specific_metrics</span>
+            <span class="k">else</span> <span class="p">{</span><span class="s2">"a.quantum_specific_present"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">}</span>
+        <span class="p">)</span>
+    <span class="n">footprint</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="n">compiled_footprint</span><span class="p">(</span><span class="n">compiled</span><span class="p">))</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"duration_s"</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"dynamic"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">is_dynamic</span><span class="p">(</span><span class="n">circuit</span><span class="p">))</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"qubits"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">circuit</span><span class="o">.</span><span class="n">num_qubits</span><span class="p">)</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"barrier_added"</span><span class="p">]</span> <span class="o">=</span> <span class="n">barrier_added</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"compilation"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"portable_basis"</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"backend"</span><span class="p">]</span> <span class="o">=</span> <span class="n">backend_name</span>
+    <span class="k">return</span> <span class="n">footprint</span>
+
+
 <div class="viewcode-block" id="compute_footprint">
 <a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.footprint.compute_footprint">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">compute_footprint</span><span class="p">(</span>
     <span class="n">circuit</span><span class="p">:</span> <span class="n">QuantumCircuit</span><span class="p">,</span>
-    <span class="n">backend</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
+    <span class="n">backend</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
     <span class="n">quantum_specific_metrics</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
     <span class="n">add_barrier</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
-<span class="w">    </span><span class="sd">"""Footprint of ``circuit`` compiled for ``backend`` plus the runtime facts the cost model needs.</span>
+<span class="w">    </span><span class="sd">"""Footprint of ``circuit`` compiled for ``backend`` plus runtime facts the cost model needs.</span>
 
-<span class="sd">    Returns a flat dictionary of ``a.*`` / ``b.*`` metrics and the keys ``duration_s``,</span>
-<span class="sd">    ``dynamic``, ``qubits`` and ``barrier_added`` (see :func:`ensure_barrier`).</span>
+<span class="sd">    When ``backend`` is ``None`` or identifies an AWS Braket device (e.g. ``"Cepheus-1-108Q"``,</span>
+<span class="sd">    ``"rigetti"``, ``"Forte-1"``, ``"ionq"``), compiles locally to portable gates without needing</span>
+<span class="sd">    cloud credentials. Otherwise compiles for the given IBM Qiskit backend.</span>
+
+<span class="sd">    Returns a flat dictionary of ``a.*`` / ``b.*`` metrics plus ``duration_s``, ``dynamic``,</span>
+<span class="sd">    ``qubits``, ``barrier_added``, ``compilation`` and ``backend``.</span>
 <span class="sd">    """</span>
+    <span class="n">braket_name</span> <span class="o">=</span> <span class="n">resolve_braket_backend_name</span><span class="p">(</span><span class="n">backend</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">backend</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">braket_name</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">compute_portable_footprint</span><span class="p">(</span>
+            <span class="n">circuit</span><span class="p">,</span>
+            <span class="n">quantum_specific_metrics</span><span class="o">=</span><span class="n">quantum_specific_metrics</span><span class="p">,</span>
+            <span class="n">add_barrier</span><span class="o">=</span><span class="n">add_barrier</span><span class="p">,</span>
+            <span class="n">backend_name</span><span class="o">=</span><span class="n">braket_name</span> <span class="ow">or</span> <span class="s2">"Cepheus-1-108Q"</span><span class="p">,</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">backend</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Unknown string backend </span><span class="si">{</span><span class="n">backend</span><span class="si">!r}</span><span class="s2">; pass an IBM Qiskit backend (e.g. FakeFez()) "</span>
+            <span class="s2">"or a Braket device name ('Cepheus-1-108Q', 'rigetti', 'Forte-1', 'ionq')."</span>
+        <span class="p">)</span>
     <span class="n">barrier_added</span> <span class="o">=</span> <span class="kc">False</span>
     <span class="k">if</span> <span class="n">add_barrier</span><span class="p">:</span>
         <span class="n">circuit</span><span class="p">,</span> <span class="n">barrier_added</span> <span class="o">=</span> <span class="n">ensure_barrier</span><span class="p">(</span><span class="n">circuit</span><span class="p">)</span>
@@ -531,14 +660,32 @@
     <span class="n">footprint</span><span class="p">[</span><span class="s2">"dynamic"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">is_dynamic</span><span class="p">(</span><span class="n">circuit</span><span class="p">))</span>
     <span class="n">footprint</span><span class="p">[</span><span class="s2">"qubits"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">circuit</span><span class="o">.</span><span class="n">num_qubits</span><span class="p">)</span>
     <span class="n">footprint</span><span class="p">[</span><span class="s2">"barrier_added"</span><span class="p">]</span> <span class="o">=</span> <span class="n">barrier_added</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"compilation"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"ibm_isa"</span>
+    <span class="n">footprint</span><span class="p">[</span><span class="s2">"backend"</span><span class="p">]</span> <span class="o">=</span> <span class="n">normalize_ibm_chip_name</span><span class="p">(</span><span class="n">backend</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">footprint</span></div>
 
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">as_row</span><span class="p">(</span><span class="n">footprint</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">columns</span><span class="p">:</span> <span class="nb">list</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Footprint values in ``columns`` order; missing or non-numeric values become NaN."""</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">as_row</span><span class="p">(</span>
+    <span class="n">footprint</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
+    <span class="n">columns</span><span class="p">:</span> <span class="nb">list</span><span class="p">,</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">target_chip</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Footprint values in ``columns`` order; missing values become NaN.</span>
+
+<span class="sd">    Columns prefixed with ``chip.`` are filled as one-hot indicators against ``target_chip``</span>
+<span class="sd">    (``1.0`` when ``column == f"chip.{target_chip}"``, else ``0.0``). An unseen chip yields all</span>
+<span class="sd">    zeros, matching the thesis pooled-model evaluation on ``ibm_marrakesh``.</span>
+<span class="sd">    """</span>
     <span class="n">row</span> <span class="o">=</span> <span class="p">[]</span>
     <span class="k">for</span> <span class="n">column</span> <span class="ow">in</span> <span class="n">columns</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">column</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"chip."</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">column</span> <span class="ow">in</span> <span class="n">footprint</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">footprint</span><span class="p">[</span><span class="n">column</span><span class="p">],</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">number</span><span class="p">)):</span>
+                <span class="n">row</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">footprint</span><span class="p">[</span><span class="n">column</span><span class="p">]))</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">row</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="mf">1.0</span> <span class="k">if</span> <span class="n">target_chip</span> <span class="ow">and</span> <span class="n">column</span> <span class="o">==</span> <span class="sa">f</span><span class="s2">"chip.</span><span class="si">{</span><span class="n">target_chip</span><span class="si">}</span><span class="s2">"</span> <span class="k">else</span> <span class="mf">0.0</span><span class="p">)</span>
+            <span class="k">continue</span>
         <span class="n">value</span> <span class="o">=</span> <span class="n">footprint</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">column</span><span class="p">)</span>
         <span class="n">row</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">bool</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">number</span><span class="p">))</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">([</span><span class="n">row</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>

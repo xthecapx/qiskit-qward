@@ -264,90 +264,145 @@
         <article role="main" id="furo-main-content">
           <section id="qaqs-predict-circuit-quality-and-cost-before-running">
 <h1>QAQS: predict circuit quality and cost before running<a class="headerlink" href="#qaqs-predict-circuit-quality-and-cost-before-running" title="Link to this heading">¶</a></h1>
-<p><code class="docutils literal notranslate"><span class="pre">qward.qaqs</span></code> predicts how well a circuit will run on <strong>IBM Fez</strong> and <strong>IBM Kingston</strong>, and what
-the job will cost, from the circuit alone. It computes the circuit’s <em>footprint</em> (pre-runtime
-metrics of the logical and the compiled circuit) and applies frozen models trained on 2,409
-real executions. A runnable demo is in
-<a class="reference external" href="https://github.com/xthecapx/qiskit-qward/blob/main/qward/examples/qaqs_predict_quality_and_cost.ipynb"><code class="docutils literal notranslate"><span class="pre">qward/examples/qaqs_predict_quality_and_cost.ipynb</span></code></a>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">qward.qaqs</span></code> predicts how well a circuit will run on <strong>IBM Quantum</strong> (<code class="docutils literal notranslate"><span class="pre">ibm_fez</span></code>, <code class="docutils literal notranslate"><span class="pre">ibm_kingston</span></code>,
+and unseen IBM chips such as <code class="docutils literal notranslate"><span class="pre">ibm_marrakesh</span></code>) and <strong>Rigetti</strong> (<code class="docutils literal notranslate"><span class="pre">Cepheus-1-108Q</span></code> via AWS Braket),
+and what the job will cost, from the circuit alone. It computes the circuit’s <em>footprint</em>
+(pre-runtime metrics of the logical and compiled circuit) and applies frozen circuit-footprint
+models trained on 2,564 real QPU executions (2,409 IBM + 148 Rigetti + 7 IonQ).</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">qiskit_ibm_runtime.fake_provider</span><span class="w"> </span><span class="kn">import</span> <span class="n">FakeFez</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">qward.qaqs</span><span class="w"> </span><span class="kn">import</span> <span class="n">predict</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">qward.qaqs</span><span class="w"> </span><span class="kn">import</span> <span class="n">Device</span><span class="p">,</span> <span class="n">Target</span><span class="p">,</span> <span class="n">calculate_braket_cost</span><span class="p">,</span> <span class="n">predict</span><span class="p">,</span> <span class="n">predict_cost</span>
 
-<span class="n">result</span> <span class="o">=</span> <span class="n">predict</span><span class="p">(</span><span class="n">circuit</span><span class="p">,</span> <span class="n">FakeFez</span><span class="p">())</span>     <span class="c1"># or a real backend: service.backend("ibm_fez")</span>
-<span class="n">result</span><span class="o">.</span><span class="n">footprint</span>                         <span class="c1"># a.* / b.* metrics, as in the thesis dataset</span>
-<span class="n">result</span><span class="o">.</span><span class="n">quality</span><span class="p">[</span><span class="s2">"ibm_fez/success"</span><span class="p">]</span>        <span class="c1"># value, model, validation R², verdict, warnings</span>
-<span class="n">result</span><span class="o">.</span><span class="n">cost</span>                              <span class="c1"># billed seconds, resource units, whole seconds charged</span>
-<span class="n">result</span><span class="o">.</span><span class="n">quality_table</span><span class="p">()</span>                   <span class="c1"># all predictions as rows for pandas</span>
+<span class="c1"># IBM + Rigetti predictions together (IBM backend used for IBM ISA; Rigetti compiled locally)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">predict</span><span class="p">(</span><span class="n">circuit</span><span class="p">,</span> <span class="n">FakeFez</span><span class="p">(),</span> <span class="n">price_per_ru</span><span class="o">=</span><span class="mf">96.0</span><span class="p">)</span>
+<span class="n">result</span><span class="o">.</span><span class="n">summary</span><span class="p">()</span>                                     <span class="c1"># formatted quality + IBM RU + Braket USD</span>
+<span class="n">df</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">to_dataframe</span><span class="p">()</span>                           <span class="c1"># clean DataFrame (supports device=/target=)</span>
+
+<span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">IBM_FEZ</span><span class="p">,</span> <span class="n">Target</span><span class="o">.</span><span class="n">SUCCESS</span><span class="p">)</span>           <span class="c1"># IBM Fez prediction + validation score</span>
+<span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">IBM_SHARED</span><span class="p">,</span> <span class="n">Target</span><span class="o">.</span><span class="n">HELLINGER</span><span class="p">)</span>      <span class="c1"># shared IBM model (for unseen IBM chips)</span>
+<span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">POOLED</span><span class="p">,</span> <span class="n">Target</span><span class="o">.</span><span class="n">HELLINGER</span><span class="p">)</span>          <span class="c1"># cross-chip pooled model</span>
+<span class="n">result</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">,</span> <span class="n">Target</span><span class="o">.</span><span class="n">TVD</span><span class="p">)</span>       <span class="c1"># Rigetti Cepheus-1-108Q prediction</span>
+<span class="n">result</span><span class="o">.</span><span class="n">cost</span>                                          <span class="c1"># IBM billed QPU seconds &amp; Resource Units (RU)</span>
+<span class="n">result</span><span class="o">.</span><span class="n">braket_cost</span>                                   <span class="c1"># exact AWS Braket USD price for Cepheus-1-108Q</span>
+
+<span class="c1"># Rigetti-only prediction (no IBM backend or AWS credentials needed)</span>
+<span class="n">rigetti</span> <span class="o">=</span> <span class="n">predict</span><span class="p">(</span><span class="n">circuit</span><span class="p">,</span> <span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">)</span>   <span class="c1"># same as predict(circuit)</span>
+<span class="n">rigetti</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">,</span> <span class="n">Target</span><span class="o">.</span><span class="n">HELLINGER</span><span class="p">)</span>
+<span class="n">rigetti</span><span class="o">.</span><span class="n">braket_cost</span><span class="o">.</span><span class="n">total_usd</span>
+
+<span class="c1"># Standalone cost calculators</span>
+<span class="n">predict_cost</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">footprint</span><span class="p">,</span> <span class="n">chip</span><span class="o">=</span><span class="n">Device</span><span class="o">.</span><span class="n">IBM_MARRAKESH</span><span class="p">,</span> <span class="n">shots</span><span class="o">=</span><span class="mi">4096</span><span class="p">,</span> <span class="n">price_per_ru</span><span class="o">=</span><span class="mf">96.0</span><span class="p">)</span>
+<span class="n">calculate_braket_cost</span><span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">,</span> <span class="n">shots</span><span class="o">=</span><span class="mi">1024</span><span class="p">,</span> <span class="n">tasks</span><span class="o">=</span><span class="mi">10</span><span class="p">)</span>
+<span class="n">calculate_braket_cost</span><span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">IONQ_FORTE</span><span class="p">,</span> <span class="n">shots</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">tasks</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
 </pre></div>
 </div>
 <section id="install">
 <h2>Install<a class="headerlink" href="#install" title="Link to this heading">¶</a></h2>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>qiskit-qward<span class="w">              </span><span class="c1"># footprint and predictions</span>
-pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"qiskit-qward[torch]"</span><span class="w">     </span><span class="c1"># also the quantum-specific metrics (PyTorch)</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"qiskit-qward[torch]"</span><span class="w">     </span><span class="c1"># optional: quantum-specific metrics (PyTorch)</span>
 </pre></div>
 </div>
-<p>Inference needs NumPy only. The models are plain JSON inside the package (about 4 MB), never
-pickles, so installing or loading QWARD does not execute model code.</p>
+<p>Inference needs NumPy only (supporting Ridge, RBF SVR, Random Forest, Gradient Boosting,
+XGBoost, LightGBM, and Stacking ensembles). The 26 models ship as plain JSON inside the package,
+never pickles, so installing or loading QWARD does not execute model code.</p>
 </section>
 <section id="what-is-predicted">
 <h2>What is predicted<a class="headerlink" href="#what-is-predicted" title="Link to this heading">¶</a></h2>
+<section id="quality-models-25-circuit-footprint-models-no-calibration-inputs">
+<h3>Quality models (25 circuit-footprint models; no calibration inputs)<a class="headerlink" href="#quality-models-25-circuit-footprint-models-no-calibration-inputs" title="Link to this heading">¶</a></h3>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
-<tr class="row-odd"><th class="head"><p>Output</p></th>
-<th class="head"><p>Models</p></th>
-<th class="head"><p>Notes</p></th>
+<tr class="row-odd"><th class="head"><p>Scope</p></th>
+<th class="head"><p>Compilation</p></th>
+<th class="head"><p>Targets</p></th>
+<th class="head"><p>Use</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Success rate, Hellinger fidelity, TVD, DSR</p></td>
-<td><p>one per target for <code class="docutils literal notranslate"><span class="pre">ibm_fez</span></code> and <code class="docutils literal notranslate"><span class="pre">ibm_kingston</span></code></p></td>
-<td><p>circuit footprint only (no calibration data)</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">ibm_fez</span></code></p></td>
+<td><p>IBM ISA</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">success</span></code>, <code class="docutils literal notranslate"><span class="pre">hellinger</span></code>, <code class="docutils literal notranslate"><span class="pre">tvd</span></code>, <code class="docutils literal notranslate"><span class="pre">dsr</span></code>, <code class="docutils literal notranslate"><span class="pre">success_adj</span></code></p></td>
+<td><p>Per-chip IBM Fez</p></td>
 </tr>
-<tr class="row-odd"><td><p>Billed QPU time and resource units (1 RU = 1 minute)</p></td>
-<td><p>one model for every chip</p></td>
-<td><p>validated at 1,024 shots</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ibm_kingston</span></code></p></td>
+<td><p>IBM ISA</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">success</span></code>, <code class="docutils literal notranslate"><span class="pre">hellinger</span></code>, <code class="docutils literal notranslate"><span class="pre">tvd</span></code>, <code class="docutils literal notranslate"><span class="pre">dsr</span></code>, <code class="docutils literal notranslate"><span class="pre">success_adj</span></code></p></td>
+<td><p>Per-chip IBM Kingston</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">Cepheus-1-108Q</span></code></p></td>
+<td><p>Portable basis (local)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">success</span></code>, <code class="docutils literal notranslate"><span class="pre">hellinger</span></code>, <code class="docutils literal notranslate"><span class="pre">tvd</span></code>, <code class="docutils literal notranslate"><span class="pre">dsr</span></code>, <code class="docutils literal notranslate"><span class="pre">success_adj</span></code></p></td>
+<td><p>Per-chip Rigetti Cepheus-1-108Q</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">provider_ibm</span></code></p></td>
+<td><p>IBM ISA</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">success</span></code>, <code class="docutils literal notranslate"><span class="pre">hellinger</span></code>, <code class="docutils literal notranslate"><span class="pre">tvd</span></code>, <code class="docutils literal notranslate"><span class="pre">dsr</span></code>, <code class="docutils literal notranslate"><span class="pre">success_adj</span></code></p></td>
+<td><p>Unseen IBM chips (validated on Marrakesh)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">pooled</span></code></p></td>
+<td><p>Per backend</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">success</span></code>, <code class="docutils literal notranslate"><span class="pre">hellinger</span></code>, <code class="docutils literal notranslate"><span class="pre">tvd</span></code>, <code class="docutils literal notranslate"><span class="pre">dsr</span></code>, <code class="docutils literal notranslate"><span class="pre">success_adj</span></code></p></td>
+<td><p>Cross-chip model with chip indicators (validated on Marrakesh and Rigetti)</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>Each prediction carries the score of its model on circuits it had never seen. Success rate,
-Hellinger fidelity and TVD scored R² 0.90 to 0.94 on the training chip in the thesis’ new-run
-test (some intervals straddle the 0.80 threshold and are reported as <em>inconclusive</em>). DSR scored
-0.05 to 0.29 and is flagged as unreliable.</p>
+<p>Each prediction carries the score of its model on circuits it had never seen (from the thesis
+prospective validation and unseen-circuit CV). <code class="docutils literal notranslate"><span class="pre">dsr</span></code> missed the thesis R² &gt;= 0.80 threshold and
+is flagged as unreliable.</p>
+</section>
+<section id="cost-models-ibm-ru-aws-braket-fixed-calculator">
+<h3>Cost models (IBM RU + AWS Braket fixed calculator)<a class="headerlink" href="#cost-models-ibm-ru-aws-braket-fixed-calculator" title="Link to this heading">¶</a></h3>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Provider</p></th>
+<th class="head"><p>API</p></th>
+<th class="head"><p>Method</p></th>
+<th class="head"><p>Notes</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>IBM Quantum</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">result.cost</span></code> / <code class="docutils literal notranslate"><span class="pre">predict_cost(...)</span></code></p></td>
+<td><p>Hybrid physical + GBR residual</p></td>
+<td><p>Per-chip per-shot offsets (<code class="docutils literal notranslate"><span class="pre">ibm_fez</span></code>, <code class="docutils literal notranslate"><span class="pre">ibm_kingston</span></code>, <code class="docutils literal notranslate"><span class="pre">ibm_marrakesh</span></code>, plus fallback for unseen IBM chips). Reports seconds, billed whole seconds, Resource Units (1 RU = 1 minute), IBM rule of thumb, and optional USD via <code class="docutils literal notranslate"><span class="pre">price_per_ru</span></code>. Residual is applied only at 1,024 shots; other shot counts use physical scaling alone.</p></td>
+</tr>
+<tr class="row-odd"><td><p>AWS Braket</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">result.braket_cost</span></code> / <code class="docutils literal notranslate"><span class="pre">calculate_braket_cost(...)</span></code></p></td>
+<td><p>Exact tariff (<code class="docutils literal notranslate"><span class="pre">task_usd</span> <span class="pre">+</span> <span class="pre">shots</span> <span class="pre">*</span> <span class="pre">shot_usd</span></code>)</p></td>
+<td><p>Rigetti <code class="docutils literal notranslate"><span class="pre">Cepheus-1-108Q</span></code> (<code class="docutils literal notranslate"><span class="pre">$0.30/task</span> <span class="pre">+</span> <span class="pre">$0.000425/shot</span></code>, <code class="docutils literal notranslate"><span class="pre">us-west-1</span></code>) and IonQ <code class="docutils literal notranslate"><span class="pre">Forte-1</span></code> (<code class="docutils literal notranslate"><span class="pre">$0.30/task</span> <span class="pre">+</span> <span class="pre">$0.08/shot</span></code>, <code class="docutils literal notranslate"><span class="pre">us-east-1</span></code>).</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
 </section>
 <section id="reading-the-warnings">
 <h2>Reading the warnings<a class="headerlink" href="#reading-the-warnings" title="Link to this heading">¶</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">predict</span></code> warns instead of guessing when:</p>
+<p><code class="docutils literal notranslate"><span class="pre">predict</span></code> and <code class="docutils literal notranslate"><span class="pre">predict_cost</span></code> warn instead of guessing when:</p>
 <ul class="simple">
-<li><p>the circuit has more two-qubit gates, depth or qubits than anything in training. Predictions
-for much larger circuits were not reliable in validation;</p></li>
+<li><p>the circuit has more two-qubit gates, depth or qubits than anything in training;</p></li>
 <li><p>a model input is outside the range seen in training;</p></li>
-<li><p>quantum-specific metrics are missing (circuit wider than 8 qubits, dynamic, or PyTorch
-absent). They are computed up to 8 qubits (a few seconds at 6, over a minute at 8);</p></li>
-<li><p>the backend is fake, so the compiled depth can differ from the real chip by up to ~12%;</p></li>
-<li><p>the cost is estimated for a shot count other than 1,024 (an extrapolation of IBM’s usage
-formula, not a validated result);</p></li>
-<li><p>the circuit has no barrier. One is added before the final measurements, because every
-training circuit had one and the footprint is sensitive to it (<code class="docutils literal notranslate"><span class="pre">add_barrier=False</span></code> disables
-this).</p></li>
+<li><p>quantum-specific metrics are missing (circuit wider than 8 qubits, dynamic, or PyTorch absent);</p></li>
+<li><p>the backend is a fake IBM backend, so compiled depth can differ from the real chip by up to ~12%;</p></li>
+<li><p>IBM cost is estimated at a shot count other than 1,024 (physical scaling only, residual omitted)
+or for an IBM chip without a fitted per-shot offset (job-weighted fallback used);</p></li>
+<li><p>the circuit has no barrier (one is added before final measurements, as in every training
+circuit; pass <code class="docutils literal notranslate"><span class="pre">add_barrier=False</span></code> to disable);</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">pooled</span></code> is evaluated on <code class="docutils literal notranslate"><span class="pre">Forte-1</span></code> (only 7 training jobs; exploratory).</p></li>
 </ul>
-<p>A circuit that compiles to no gates (for example a transform followed by its own inverse, with no
-barrier between them) is refused with an explanation.</p>
 </section>
 <section id="how-it-was-validated">
 <h2>How it was validated<a class="headerlink" href="#how-it-was-validated" title="Link to this heading">¶</a></h2>
-<p>The footprint code reproduces the values stored with 20 real validation circuits exactly, and
-NumPy inference matches scikit-learn / XGBoost to 4e-7. The full evidence, including the
-pre-registered new-run test on Fez, Kingston and the unseen Marrakesh, is in the thesis
-repository (<code class="docutils literal notranslate"><span class="pre">report/ml_estimation/</span></code>). <code class="docutils literal notranslate"><span class="pre">tests/test_qaqs.py</span></code> checks all of it offline.</p>
-</section>
-<section id="limits">
-<h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tests/test_qaqs.py</span></code> checks offline that:</p>
 <ul class="simple">
-<li><p>Two chips and one cost model only; Marrakesh was a validation target, not a model.</p></li>
-<li><p>Cost is validated at 1,024 shots.</p></li>
-<li><p>The models describe execution on IBM Heron chips in November 2026 and do not know a chip’s
-current calibration.</p></li>
+<li><p>pure-NumPy inference reproduces the original scikit-learn, XGBoost, and LightGBM predictions
+on all 25 quality models (<code class="docutils literal notranslate"><span class="pre">atol=1e-5</span></code>) and the IBM <code class="docutils literal notranslate"><span class="pre">HybridCostModel</span></code> at 1,024 shots, 4,096
+shots, and unseen-chip fallback (<code class="docutils literal notranslate"><span class="pre">atol=1e-9</span></code>);</p></li>
+<li><p>the footprint and portable-basis compilation reproduce the stored features and frozen-model
+predictions on 35 real validation circuits across IBM Fez, IBM Kingston, unseen IBM Marrakesh,
+and Rigetti Cepheus-1-108Q.</p></li>
 </ul>
 </section>
 </section>
@@ -409,10 +464,13 @@ current calibration.</p></li>
             <ul>
 <li><a class="reference internal" href="#">QAQS: predict circuit quality and cost before running</a><ul>
 <li><a class="reference internal" href="#install">Install</a></li>
-<li><a class="reference internal" href="#what-is-predicted">What is predicted</a></li>
+<li><a class="reference internal" href="#what-is-predicted">What is predicted</a><ul>
+<li><a class="reference internal" href="#quality-models-25-circuit-footprint-models-no-calibration-inputs">Quality models (25 circuit-footprint models; no calibration inputs)</a></li>
+<li><a class="reference internal" href="#cost-models-ibm-ru-aws-braket-fixed-calculator">Cost models (IBM RU + AWS Braket fixed calculator)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#reading-the-warnings">Reading the warnings</a></li>
 <li><a class="reference internal" href="#how-it-was-validated">How it was validated</a></li>
-<li><a class="reference internal" href="#limits">Limits</a></li>
 </ul>
 </li>
 </ul>

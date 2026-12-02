@@ -263,26 +263,79 @@
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span><span class="p">,</span> <span class="n">field</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">enum</span><span class="w"> </span><span class="kn">import</span> <span class="n">StrEnum</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">functools</span><span class="w"> </span><span class="kn">import</span> <span class="n">lru_cache</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span>
 
 <span class="n">DATA_DIR</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="vm">__file__</span><span class="p">)</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span><span class="o">.</span><span class="n">parent</span> <span class="o">/</span> <span class="s2">"data"</span> <span class="o">/</span> <span class="s2">"models"</span>
 
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Device</span><span class="p">(</span><span class="n">StrEnum</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""QPU devices and cross-chip model scopes supported by ``qward.qaqs``.</span>
+
+<span class="sd">    Inherits from ``str``, so every member is directly interchangeable with its canonical string</span>
+<span class="sd">    identifier (e.g. ``Device.RIGETTI_CEPHEUS == "Cepheus-1-108Q"``).</span>
+<span class="sd">    """</span>
+
+    <span class="n">IBM_FEZ</span> <span class="o">=</span> <span class="s2">"ibm_fez"</span>
+    <span class="n">IBM_KINGSTON</span> <span class="o">=</span> <span class="s2">"ibm_kingston"</span>
+    <span class="n">IBM_MARRAKESH</span> <span class="o">=</span> <span class="s2">"ibm_marrakesh"</span>
+    <span class="n">RIGETTI_CEPHEUS</span> <span class="o">=</span> <span class="s2">"Cepheus-1-108Q"</span>
+    <span class="n">IONQ_FORTE</span> <span class="o">=</span> <span class="s2">"Forte-1"</span>
+    <span class="n">IBM_SHARED</span> <span class="o">=</span> <span class="s2">"provider_ibm"</span>
+    <span class="n">POOLED</span> <span class="o">=</span> <span class="s2">"pooled"</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Target</span><span class="p">(</span><span class="n">StrEnum</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Execution-quality targets predicted by ``qward.qaqs``."""</span>
+
+    <span class="n">SUCCESS</span> <span class="o">=</span> <span class="s2">"success"</span>
+    <span class="n">HELLINGER</span> <span class="o">=</span> <span class="s2">"hellinger"</span>
+    <span class="n">TVD</span> <span class="o">=</span> <span class="s2">"tvd"</span>
+    <span class="n">DSR</span> <span class="o">=</span> <span class="s2">"dsr"</span>
+    <span class="n">SUCCESS_ADJ</span> <span class="o">=</span> <span class="s2">"success_adj"</span>
+
+
 <span class="c1">#: Quality targets and what they measure.</span>
 <span class="n">TARGETS</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
-    <span class="s2">"success"</span><span class="p">:</span> <span class="s2">"Success rate"</span><span class="p">,</span>
-    <span class="s2">"hellinger"</span><span class="p">:</span> <span class="s2">"Hellinger fidelity"</span><span class="p">,</span>
-    <span class="s2">"tvd"</span><span class="p">:</span> <span class="s2">"Total variation distance"</span><span class="p">,</span>
-    <span class="s2">"dsr"</span><span class="p">:</span> <span class="s2">"Differential success rate (DSR)"</span><span class="p">,</span>
+    <span class="n">Target</span><span class="o">.</span><span class="n">SUCCESS</span><span class="p">:</span> <span class="s2">"Success rate"</span><span class="p">,</span>
+    <span class="n">Target</span><span class="o">.</span><span class="n">HELLINGER</span><span class="p">:</span> <span class="s2">"Hellinger fidelity"</span><span class="p">,</span>
+    <span class="n">Target</span><span class="o">.</span><span class="n">TVD</span><span class="p">:</span> <span class="s2">"Total variation distance"</span><span class="p">,</span>
+    <span class="n">Target</span><span class="o">.</span><span class="n">DSR</span><span class="p">:</span> <span class="s2">"Differential success rate (DSR)"</span><span class="p">,</span>
+    <span class="n">Target</span><span class="o">.</span><span class="n">SUCCESS_ADJ</span><span class="p">:</span> <span class="s2">"Chance-corrected success"</span><span class="p">,</span>
 <span class="p">}</span>
-<span class="c1">#: Chips with a quality model.</span>
-<span class="n">CHIPS</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"ibm_fez"</span><span class="p">,</span> <span class="s2">"ibm_kingston"</span><span class="p">)</span>
+<span class="c1">#: IBM-only scopes (require an IBM backend for ISA compilation).</span>
+<span class="n">IBM_SCOPES</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">IBM_FEZ</span><span class="p">,</span> <span class="n">Device</span><span class="o">.</span><span class="n">IBM_KINGSTON</span><span class="p">,</span> <span class="n">Device</span><span class="o">.</span><span class="n">IBM_SHARED</span><span class="p">)</span>
+<span class="c1">#: Rigetti scopes (compiled locally to Qiskit portable gates; no AWS credentials needed).</span>
+<span class="n">RIGETTI_SCOPES</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">,)</span>
+<span class="c1">#: Multi-provider pooled scope (uses one-hot chip indicators; supports unseen chips like Marrakesh).</span>
+<span class="n">POOLED_SCOPES</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="n">Device</span><span class="o">.</span><span class="n">POOLED</span><span class="p">,)</span>
+<span class="c1">#: All quality model scopes bundled with QWARD.</span>
+<span class="n">SCOPES</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">IBM_FEZ</span><span class="p">,</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">IBM_KINGSTON</span><span class="p">,</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">,</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">IBM_SHARED</span><span class="p">,</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">POOLED</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="c1">#: Alias for :data:`SCOPES` kept for convenience.</span>
+<span class="n">CHIPS</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="n">SCOPES</span>
+<span class="c1">#: Chips known to the pooled model's one-hot indicators (unseen chips set all indicators to 0).</span>
+<span class="n">POOLED_CHIPS</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">IBM_FEZ</span><span class="p">,</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">IBM_KINGSTON</span><span class="p">,</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">RIGETTI_CEPHEUS</span><span class="p">,</span>
+    <span class="n">Device</span><span class="o">.</span><span class="n">IONQ_FORTE</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="c1">#: Targets for which lower is better.</span>
-<span class="n">LOWER_IS_BETTER</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"tvd"</span><span class="p">})</span>
+<span class="n">LOWER_IS_BETTER</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="n">Target</span><span class="o">.</span><span class="n">TVD</span><span class="p">})</span>
 <span class="c1">#: Targets that did not reach the thesis threshold (R² &gt;= 0.80) on new circuits.</span>
-<span class="n">UNRELIABLE_TARGETS</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="s2">"dsr"</span><span class="p">})</span>
+<span class="n">UNRELIABLE_TARGETS</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">({</span><span class="n">Target</span><span class="o">.</span><span class="n">DSR</span><span class="p">})</span>
 <span class="n">H1_R2_THRESHOLD</span> <span class="o">=</span> <span class="mf">0.80</span>
+
+<span class="c1"># Longest-first target suffixes so multi-word targets like ``success_adj`` parse unambiguously.</span>
+<span class="n">_TARGETS_BY_LENGTH</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">sorted</span><span class="p">(</span><span class="n">TARGETS</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="nb">len</span><span class="p">,</span> <span class="n">reverse</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
 
 
 <div class="viewcode-block" id="ModelCard">
@@ -302,17 +355,36 @@
     <span class="n">same_chip_new_circuits</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span>
     <span class="n">unseen_chip_new_circuits</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span>
     <span class="n">training_range</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]]]</span>
-    <span class="n">provenance</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">dict</span><span class="p">)</span></div>
+    <span class="n">provenance</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">dict</span><span class="p">)</span>
+    <span class="n">scope</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">""</span>
+    <span class="n">regime</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"circuit_only"</span>
+    <span class="n">provider</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"ibm"</span>
+    <span class="n">compilation</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"ibm_isa"</span>
+    <span class="n">unseen_circuit_r2_ci_low</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">unseen_circuit_r2_ci_high</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">float</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">unseen_circuit_verdict</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">prospective_by_backend</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">dict</span><span class="p">)</span></div>
 
 
 
 <span class="nd">@lru_cache</span><span class="p">(</span><span class="n">maxsize</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">load_model</span><span class="p">(</span><span class="n">model_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
-<span class="w">    </span><span class="sd">"""Raw JSON of one model, e.g. ``"ibm_fez/success"`` or ``"cost/billed_seconds"``."""</span>
+<span class="w">    </span><span class="sd">"""Raw JSON of one model, e.g. ``"ibm_fez/success"``, ``"Cepheus-1-108Q/tvd"``,</span>
+<span class="sd">    ``"pooled/hellinger"`` or ``"cost/billed_seconds"``.</span>
+<span class="sd">    """</span>
     <span class="n">path</span> <span class="o">=</span> <span class="n">DATA_DIR</span> <span class="o">/</span> <span class="p">(</span><span class="n">model_id</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"/"</span><span class="p">,</span> <span class="s2">"_"</span><span class="p">)</span> <span class="o">+</span> <span class="s2">".json"</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">():</span>
         <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unknown QAQS model: </span><span class="si">{</span><span class="n">model_id</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">))</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_quality_id</span><span class="p">(</span><span class="n">stem</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">target</span> <span class="ow">in</span> <span class="n">_TARGETS_BY_LENGTH</span><span class="p">:</span>
+        <span class="n">suffix</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"_</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span>
+        <span class="k">if</span> <span class="n">stem</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="n">suffix</span><span class="p">):</span>
+            <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">stem</span><span class="p">[:</span><span class="w"> </span><span class="o">-</span><span class="nb">len</span><span class="p">(</span><span class="n">suffix</span><span class="p">)]</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span>
+    <span class="n">chip</span><span class="p">,</span> <span class="n">target</span> <span class="o">=</span> <span class="n">stem</span><span class="o">.</span><span class="n">rsplit</span><span class="p">(</span><span class="s2">"_"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span>
 
 
 <div class="viewcode-block" id="available_models">
@@ -320,37 +392,52 @@
 <span class="k">def</span><span class="w"> </span><span class="nf">available_models</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
 <span class="w">    </span><span class="sd">"""Identifiers of every bundled model."""</span>
     <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span>
-        <span class="n">p</span><span class="o">.</span><span class="n">stem</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"_"</span><span class="p">,</span> <span class="s2">"/"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="k">if</span> <span class="n">p</span><span class="o">.</span><span class="n">stem</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"cost"</span><span class="p">)</span> <span class="k">else</span> <span class="n">_quality_id</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">stem</span><span class="p">)</span>
+        <span class="n">p</span><span class="o">.</span><span class="n">stem</span><span class="o">.</span><span class="n">replace</span><span class="p">(</span><span class="s2">"_"</span><span class="p">,</span> <span class="s2">"/"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span> <span class="k">if</span> <span class="n">p</span><span class="o">.</span><span class="n">stem</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"cost_"</span><span class="p">)</span> <span class="k">else</span> <span class="n">_quality_id</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">stem</span><span class="p">)</span>
         <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">DATA_DIR</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s2">"*.json"</span><span class="p">)</span>
     <span class="p">)</span></div>
 
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_quality_id</span><span class="p">(</span><span class="n">stem</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
-    <span class="n">chip</span><span class="p">,</span> <span class="n">target</span> <span class="o">=</span> <span class="n">stem</span><span class="o">.</span><span class="n">rsplit</span><span class="p">(</span><span class="s2">"_"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
-    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">chip</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">braket_devices</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""AWS Braket QPU pricing table bundled with the cost model, keyed by device id."""</span>
+    <span class="n">braket</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="s2">"cost/billed_seconds"</span><span class="p">)[</span><span class="s2">"braket"</span><span class="p">]</span>
+    <span class="k">return</span> <span class="p">{</span><span class="n">dev</span><span class="p">[</span><span class="s2">"id"</span><span class="p">]:</span> <span class="nb">dict</span><span class="p">(</span><span class="n">dev</span><span class="p">)</span> <span class="k">for</span> <span class="n">dev</span> <span class="ow">in</span> <span class="n">braket</span><span class="p">[</span><span class="s2">"devices"</span><span class="p">]}</span>
 
 
 <div class="viewcode-block" id="model_card">
 <a class="viewcode-back" href="../../../apidocs/qaqs.html#qward.qaqs.models.model_card">[docs]</a>
-<span class="k">def</span><span class="w"> </span><span class="nf">model_card</span><span class="p">(</span><span class="n">model_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ModelCard</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""The :class:`ModelCard` of a quality model."""</span>
-    <span class="n">raw</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="n">model_id</span><span class="p">)</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">model_card</span><span class="p">(</span><span class="n">model_id</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">target</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ModelCard</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""The :class:`ModelCard` of a quality model.</span>
+
+<span class="sd">    Accepts either a combined id (``model_card("ibm_fez/success")``) or separate</span>
+<span class="sd">    device and target arguments (``model_card(Device.IBM_FEZ, Target.SUCCESS)``).</span>
+<span class="sd">    """</span>
+    <span class="n">resolved</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">model_id</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">"</span> <span class="k">if</span> <span class="n">target</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">model_id</span>
+    <span class="n">raw</span> <span class="o">=</span> <span class="n">load_model</span><span class="p">(</span><span class="n">resolved</span><span class="p">)</span>
     <span class="n">card</span> <span class="o">=</span> <span class="n">raw</span><span class="p">[</span><span class="s2">"card"</span><span class="p">]</span>
+    <span class="n">cv</span> <span class="o">=</span> <span class="n">card</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"unseenCircuitValidation"</span><span class="p">,</span> <span class="p">{})</span>
     <span class="n">prospective</span> <span class="o">=</span> <span class="n">card</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"prospectiveValidation"</span><span class="p">,</span> <span class="p">{})</span>
     <span class="k">return</span> <span class="n">ModelCard</span><span class="p">(</span>
         <span class="nb">id</span><span class="o">=</span><span class="n">raw</span><span class="p">[</span><span class="s2">"id"</span><span class="p">],</span>
         <span class="n">chip</span><span class="o">=</span><span class="n">raw</span><span class="p">[</span><span class="s2">"chip"</span><span class="p">],</span>
         <span class="n">target</span><span class="o">=</span><span class="n">raw</span><span class="p">[</span><span class="s2">"target"</span><span class="p">],</span>
-        <span class="n">model_name</span><span class="o">=</span><span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"modelName"</span><span class="p">,</span> <span class="n">raw</span><span class="p">[</span><span class="s2">"kind"</span><span class="p">]),</span>
+        <span class="n">model_name</span><span class="o">=</span><span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"modelLabel"</span><span class="p">)</span> <span class="ow">or</span> <span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"modelName"</span><span class="p">,</span> <span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"kind"</span><span class="p">,</span> <span class="s2">""</span><span class="p">)),</span>
         <span class="n">features</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">raw</span><span class="p">[</span><span class="s2">"features"</span><span class="p">]),</span>
         <span class="n">trained_on_jobs</span><span class="o">=</span><span class="n">card</span><span class="p">[</span><span class="s2">"trainedOnJobs"</span><span class="p">],</span>
-        <span class="n">unseen_circuit_r2</span><span class="o">=</span><span class="n">card</span><span class="p">[</span><span class="s2">"unseenCircuitValidation"</span><span class="p">]</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"r2"</span><span class="p">),</span>
-        <span class="n">unseen_circuit_mae</span><span class="o">=</span><span class="n">card</span><span class="p">[</span><span class="s2">"unseenCircuitValidation"</span><span class="p">]</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"mae"</span><span class="p">),</span>
+        <span class="n">unseen_circuit_r2</span><span class="o">=</span><span class="n">cv</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"r2"</span><span class="p">),</span>
+        <span class="n">unseen_circuit_mae</span><span class="o">=</span><span class="n">cv</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"mae"</span><span class="p">),</span>
         <span class="n">same_chip_new_circuits</span><span class="o">=</span><span class="n">prospective</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"sameChip"</span><span class="p">),</span>
         <span class="n">unseen_chip_new_circuits</span><span class="o">=</span><span class="n">prospective</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"unseenChip"</span><span class="p">),</span>
         <span class="n">training_range</span><span class="o">=</span><span class="n">card</span><span class="p">[</span><span class="s2">"trainingRange"</span><span class="p">],</span>
         <span class="n">provenance</span><span class="o">=</span><span class="n">card</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"provenance"</span><span class="p">,</span> <span class="p">{}),</span>
+        <span class="n">scope</span><span class="o">=</span><span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"scope"</span><span class="p">,</span> <span class="n">raw</span><span class="p">[</span><span class="s2">"chip"</span><span class="p">]),</span>
+        <span class="n">regime</span><span class="o">=</span><span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"regime"</span><span class="p">,</span> <span class="s2">"circuit_only"</span><span class="p">),</span>
+        <span class="n">provider</span><span class="o">=</span><span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"provider"</span><span class="p">,</span> <span class="s2">"ibm"</span><span class="p">),</span>
+        <span class="n">compilation</span><span class="o">=</span><span class="n">raw</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"compilation"</span><span class="p">,</span> <span class="s2">"ibm_isa"</span><span class="p">),</span>
+        <span class="n">unseen_circuit_r2_ci_low</span><span class="o">=</span><span class="n">cv</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"r2CiLow"</span><span class="p">),</span>
+        <span class="n">unseen_circuit_r2_ci_high</span><span class="o">=</span><span class="n">cv</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"r2CiHigh"</span><span class="p">),</span>
+        <span class="n">unseen_circuit_verdict</span><span class="o">=</span><span class="n">cv</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"h1Verdict"</span><span class="p">),</span>
+        <span class="n">prospective_by_backend</span><span class="o">=</span><span class="n">prospective</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"byBackend"</span><span class="p">,</span> <span class="p">{}),</span>
     <span class="p">)</span></div>
 
 </pre></div>
