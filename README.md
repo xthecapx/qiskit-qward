@@ -82,7 +82,7 @@ Existing manuscript/report files remain here pending a separate migration.
 - **Circuit Analysis**: Comprehensive metrics for quantum circuit complexity and structure
 - **Performance Monitoring**: Track success rates, fidelity, and execution statistics
 - **Dual Primitive Support**: Automatic detection of Sampler (counts) and Estimator (expectation values) results
-- **Quality and Cost Prediction**: Predict execution quality (success rate, fidelity, TVD) on IBM Fez and Kingston, and billed QPU cost, from the circuit alone with `qward.qaqs.predict` — no QPU time needed
+- **Quality and Cost Prediction**: Predict execution quality (success rate, fidelity, TVD, chance-corrected success) on IBM (`ibm_fez`, `ibm_kingston`, unseen IBM chips) and Rigetti (`Cepheus-1-108Q`), plus IBM Resource Unit (RU) cost and exact AWS Braket USD pricing, from the circuit alone with `qward.qaqs.predict` — no QPU time needed
 - **Visualization**: Rich, interactive plots and dashboards for metric analysis
 - **Schema Validation**: Type-safe metrics with Pydantic-based validation
 - **Extensible Architecture**: Plugin-based system for custom metrics and visualizations

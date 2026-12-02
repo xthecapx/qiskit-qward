@@ -1,8 +1,9 @@
-"""Tests for qward.qaqs: frozen-model inference, footprint parity and prediction warnings.
+"""Tests for qward.qaqs: frozen-model inference, footprint parity, Rigetti support and cost models.
 
 The fixtures in ``tests/data/qaqs`` come from the thesis dataset: the original scikit-learn /
-XGBoost predictions on stored feature rows, and 20 real validation circuits (logical and
-compiled) with their stored footprints, pre-registered predictions and billed cost.
+XGBoost / LightGBM predictions on stored feature rows for all 25 quality models and the IBM
+HybridCostModel, plus 35 real validation circuits (IBM Fez, Kingston, unseen Marrakesh, and
+Rigetti Cepheus-1-108Q) with their stored footprints, frozen-model predictions and billed cost.
 """
 
 import base64
@@ -17,8 +18,18 @@ import numpy as np
 from qiskit import QuantumCircuit, qpy
 from qiskit_ibm_runtime.fake_provider import FakeFez, FakeKingston
 
-from qward.qaqs import _inference, available_models, model_card, predict, predict_cost
+from qward.qaqs import (
+    _inference,
+    available_models,
+    braket_devices,
+    calculate_braket_cost,
+    model_card,
+    predict,
+    predict_cost,
+)
 from qward.qaqs.footprint import (
+    as_row,
+    compile_portable_circuit,
     compiled_footprint,
     ensure_barrier,
     logical_footprint,
@@ -42,9 +53,10 @@ def _matrix(rows):
 
 
 class TestInferenceParity(unittest.TestCase):
-    """NumPy inference must reproduce the original scikit-learn / XGBoost predictions."""
+    """NumPy inference must reproduce all original sklearn / XGBoost / LightGBM predictions."""
 
     def test_every_quality_model_matches_the_original(self):
+        self.assertEqual(len(QUALITY_MODELS), 25)
         for model_id in QUALITY_MODELS:
             with self.subTest(model=model_id):
                 gold = GOLDEN[model_id]
@@ -53,33 +65,61 @@ class TestInferenceParity(unittest.TestCase):
                 got = _inference.predict_quality(model, _matrix(gold["rows"]))
                 np.testing.assert_allclose(got, gold["raw"], atol=1e-5, rtol=0)
 
-    def test_cost_model_matches_the_original(self):
+    def test_cost_model_matches_the_original_across_chips_and_shots(self):
         gold = GOLDEN["cost/billed_seconds"]
         model = load_model("cost/billed_seconds")
         matrix = _matrix(gold["rows"])
         columns = {name: matrix[:, i] for i, name in enumerate(gold["features"])}
-        got = _inference.predict_cost(model, columns)
+
+        # 1,024 shots (per-chip physical + GBR residual)
+        got = _inference.predict_cost(model, columns, chips=gold["chips"])
         np.testing.assert_allclose(got["billed_seconds"], gold["raw"], atol=1e-9, rtol=0)
         np.testing.assert_allclose(got["physical"], gold["physical"], atol=1e-9, rtol=0)
         np.testing.assert_allclose(
             got["circuit_seconds"], gold["circuitSeconds"], atol=1e-9, rtol=0
         )
+        self.assertTrue(np.all(got["residual_applied"]))
+        self.assertFalse(np.any(got["unseen_chip"]))
+
+        # 4,096 shots (physical scaling only; residual gated off)
+        cols_4096 = {**columns, "shots": np.full(len(matrix), 4096.0)}
+        got_4096 = _inference.predict_cost(model, cols_4096, chips=gold["chips"])
+        np.testing.assert_allclose(got_4096["billed_seconds"], gold["raw4096"], atol=1e-9, rtol=0)
+        np.testing.assert_allclose(got_4096["physical"], gold["physical4096"], atol=1e-9, rtol=0)
+        self.assertFalse(np.any(got_4096["residual_applied"]))
+        np.testing.assert_array_equal(got_4096["residual"], np.zeros(len(matrix)))
+
+        # Unseen IBM chip uses fallback per-shot offset and flags unseen_chip=True
+        unseen_mat = _matrix(gold["unseenRows"])
+        unseen_cols = {name: unseen_mat[:, i] for i, name in enumerate(gold["features"])}
+        got_unseen = _inference.predict_cost(
+            model, unseen_cols, chips=["ibm_unseen_test"] * len(unseen_mat)
+        )
+        np.testing.assert_allclose(
+            got_unseen["billed_seconds"], gold["unseenRaw"], atol=1e-9, rtol=0
+        )
+        self.assertTrue(np.all(got_unseen["unseen_chip"]))
 
     def test_missing_values_use_training_medians(self):
         model = load_model("ibm_kingston/success")
         row = np.full((1, len(model["features"])), np.nan)
-        filled = np.array([model["preprocessing"]["imputer"]])
+        imputer = model["estimator"]["steps"][0]
+        filled = np.array([imputer["medians"]])
         np.testing.assert_allclose(
             _inference.predict_quality(model, row), _inference.predict_quality(model, filled)
         )
 
 
 class TestFootprintParity(unittest.TestCase):
-    """The footprint code reproduces the values stored with 20 real validation circuits."""
+    """The footprint code reproduces stored values for IBM and Rigetti validation circuits."""
 
     def test_footprint_matches_stored_training_columns(self):
+        providers_seen = set()
         for fixture in FIXTURES:
-            with self.subTest(chip=fixture["chip"], config=fixture["config"]):
+            providers_seen.add(fixture["provider"])
+            with self.subTest(
+                provider=fixture["provider"], chip=fixture["chip"], config=fixture["config"]
+            ):
                 mine = {
                     **logical_footprint(_circuit(fixture["logicalQpy"])),
                     **compiled_footprint(_circuit(fixture["isaQpy"])),
@@ -88,6 +128,20 @@ class TestFootprintParity(unittest.TestCase):
                     if stored is None or column.startswith("a.quantum_specific"):
                         continue
                     self.assertIn(column, mine)
+                    self.assertAlmostEqual(float(mine[column]), float(stored), places=9, msg=column)
+        self.assertEqual(providers_seen, {"ibm", "rigetti"})
+
+    def test_rigetti_portable_compilation_matches_submitted_circuit(self):
+        rigetti_fixtures = [f for f in FIXTURES if f["provider"] == "rigetti"]
+        self.assertGreater(len(rigetti_fixtures), 0)
+        for fixture in rigetti_fixtures:
+            with self.subTest(config=fixture["config"]):
+                logical = _circuit(fixture["logicalQpy"])
+                compiled = compile_portable_circuit(logical)
+                mine = {**logical_footprint(logical), **compiled_footprint(compiled)}
+                for column, stored in fixture["storedFeatures"].items():
+                    if stored is None or column.startswith("a.quantum_specific"):
+                        continue
                     self.assertAlmostEqual(float(mine[column]), float(stored), places=9, msg=column)
 
     def test_quantum_specific_metrics_match_training_values(self):
@@ -109,9 +163,7 @@ class TestFootprintParity(unittest.TestCase):
                 mine = quantum_specific(circuit)
                 self.assertEqual(mine["a.quantum_specific_present"], 1.0)
                 for column, value in stored.items():
-                    # The metric is computed in float32 (PyTorch complex64), whose spacing at
-                    # values near 7 is 4.8e-7, and different CPU builds of PyTorch differ by a
-                    # few float32 steps. Compare to float32 precision, not to 6 decimals.
+                    # QuantumSpecificMetrics runs in float32 (PyTorch complex64).
                     self.assertAlmostEqual(mine[column], value, delta=max(1e-5, 1e-5 * abs(value)))
                 checked += 1
         self.assertGreater(checked, 0)
@@ -124,25 +176,23 @@ class TestFootprintParity(unittest.TestCase):
 
 
 class TestPredictionsFromStoredFootprints(unittest.TestCase):
-    """Footprint -> prediction equals the pre-registered prediction, including cost."""
+    """Footprint -> prediction equals the frozen model predictions, including Rigetti & cost."""
 
-    def test_quality_equals_preregistered_predictions(self):
+    def test_quality_equals_frozen_model_predictions(self):
         for fixture in FIXTURES:
             footprint = dict(fixture["storedFeatures"])
             footprint["a.quantum_specific_present"] = (
                 1.0 if footprint.get("a.quantum_specific.magic") is not None else 0.0
             )
-            for target, expected in fixture["expectedQuality"].items():
-                with self.subTest(chip=fixture["chip"], config=fixture["config"], target=target):
-                    model = load_model(f"{fixture['chip']}/{target}")
-                    from qward.qaqs.footprint import (
-                        as_row,
-                    )  # pylint: disable=import-outside-toplevel
-
-                    value = _inference.predict_quality(model, as_row(footprint, model["features"]))[
-                        0
-                    ]
-                    self.assertAlmostEqual(float(np.clip(value, 0, 1)), expected, places=5)
+            for model_id, expected in fixture["expectedQuality"].items():
+                with self.subTest(
+                    chip=fixture["chip"], config=fixture["config"], model_id=model_id
+                ):
+                    model = load_model(model_id)
+                    row = as_row(footprint, model["features"], target_chip=fixture["chip"])
+                    value = _inference.predict_quality(model, row)[0]
+                    lo, hi = model["clip"]
+                    self.assertAlmostEqual(float(np.clip(value, lo, hi)), expected, places=5)
 
     def test_cost_equals_frozen_model_on_stored_inputs(self):
         checked = 0
@@ -154,19 +204,35 @@ class TestPredictionsFromStoredFootprints(unittest.TestCase):
             footprint["dynamic"] = fixture["dynamic"]
             result = predict_cost(
                 footprint,
+                chip=fixture["chip"],
                 twirling=fixture["twirling"],
                 dynamical_decoupling=fixture["dynamicalDecoupling"],
             )
             with self.subTest(chip=fixture["chip"], config=fixture["config"]):
                 self.assertAlmostEqual(result.seconds, fixture["expectedCostSeconds"], places=6)
+                self.assertTrue(result.residual_applied)
+                self.assertFalse(result.unseen_chip)
                 self.assertEqual(result.billed_seconds, int(np.ceil(result.seconds - 1e-9)))
                 self.assertAlmostEqual(result.resource_units, result.seconds / 60.0, places=12)
+                if fixture["expectedCostSeconds4096"] is not None:
+                    r4096 = predict_cost(
+                        footprint,
+                        shots=4096,
+                        chip=fixture["chip"],
+                        twirling=fixture["twirling"],
+                        dynamical_decoupling=fixture["dynamicalDecoupling"],
+                    )
+                    self.assertAlmostEqual(
+                        r4096.seconds, fixture["expectedCostSeconds4096"], places=6
+                    )
+                    self.assertFalse(r4096.residual_applied)
+                    self.assertEqual(r4096.residual_seconds, 0.0)
             checked += 1
-        self.assertGreater(checked, 10)
+        self.assertGreater(checked, 15)
 
 
 class TestPredictApi(unittest.TestCase):
-    """The public ``predict`` function on a small circuit compiled for a fake chip."""
+    """The public ``predict`` and cost APIs across IBM and Rigetti / AWS Braket."""
 
     @classmethod
     def setUpClass(cls):
@@ -177,23 +243,60 @@ class TestPredictApi(unittest.TestCase):
         cls.circuit.measure(range(3), range(3))
         cls.result = predict(cls.circuit, FakeFez(), quantum_specific_metrics=False)
 
-    def test_returns_footprint_quality_and_cost(self):
+    def test_returns_footprint_quality_and_costs(self):
         r = self.result
-        self.assertEqual(len(r.quality), 8)  # 2 chips x 4 targets
+        self.assertEqual(len(r.quality), 25)  # 5 scopes x 5 targets
         self.assertIn("b.two_qubit_gates", r.footprint)
         self.assertEqual(r.footprint["b.two_qubit_gates"], 2)
         for q in r.quality.values():
             self.assertTrue(0.0 <= q.value <= 1.0)
         self.assertIsNotNone(r.cost)
+        self.assertEqual(r.cost.chip, "ibm_fez")
+        self.assertFalse(r.cost.unseen_chip)
+        self.assertTrue(r.cost.residual_applied)
         self.assertTrue(1.9 < r.cost.seconds < 2.1)
         self.assertEqual(r.cost.billed_seconds, 2)
+        self.assertIsNotNone(r.braket_cost)
+        self.assertEqual(r.braket_cost.device, "Cepheus-1-108Q")
+        self.assertAlmostEqual(r.braket_cost.total_usd, 0.30 + 1024 * 0.000425, places=9)
 
     def test_each_prediction_carries_its_validation_score(self):
         success = self.result.quality["ibm_fez/success"]
         self.assertIsNotNone(success.validation_r2)
         self.assertGreater(success.validation_r2, 0.5)
-        self.assertEqual(success.verdict, "pass")
-        self.assertEqual(len(self.result.quality_table()), 8)
+        self.assertEqual(len(self.result.quality_table()), 25)
+        rigetti = self.result.quality["Cepheus-1-108Q/hellinger"]
+        self.assertIsNotNone(rigetti.validation_r2)
+        self.assertGreater(rigetti.validation_r2, 0.7)
+
+    def test_rigetti_only_prediction_works_without_ibm_or_aws_backend(self):
+        r_default = predict(self.circuit, quantum_specific_metrics=False)
+        r_named = predict(self.circuit, "Cepheus-1-108Q", quantum_specific_metrics=False)
+        r_alias = predict(self.circuit, "rigetti", quantum_specific_metrics=False)
+        self.assertEqual(len(r_default.quality), 10)  # Cepheus-1-108Q + pooled x 5 targets
+        self.assertIsNone(r_default.cost)
+        self.assertIsNotNone(r_default.braket_cost)
+        self.assertEqual(r_default.braket_cost.device, "Cepheus-1-108Q")
+        for key in r_default.quality:
+            self.assertAlmostEqual(
+                r_default.quality[key].value, r_named.quality[key].value, places=9
+            )
+            self.assertAlmostEqual(
+                r_default.quality[key].value, r_alias.quality[key].value, places=9
+            )
+
+    def test_ionq_forte_uses_pooled_and_exact_braket_price(self):
+        r = predict(self.circuit, "Forte-1", shots=100, quantum_specific_metrics=False)
+        self.assertEqual(len(r.quality), 5)  # pooled x 5 targets
+        self.assertTrue(any("exploratory" in w for w in r.quality["pooled/success"].warnings))
+        self.assertIsNone(r.cost)
+        self.assertIsNotNone(r.braket_cost)
+        self.assertEqual(r.braket_cost.device, "Forte-1")
+        self.assertAlmostEqual(r.braket_cost.total_usd, 0.30 + 100 * 0.08, places=9)
+
+    def test_ibm_scope_without_ibm_backend_raises(self):
+        with self.assertRaises(ValueError):
+            predict(self.circuit, None, chips=("ibm_fez",))
 
     def test_dsr_is_flagged_as_unreliable(self):
         dsr = self.result.quality["ibm_kingston/dsr"]
@@ -205,24 +308,62 @@ class TestPredictApi(unittest.TestCase):
         fez_dsr = self.result.quality["ibm_fez/dsr"]
         self.assertTrue(any("quantum-specific" in w for w in fez_dsr.warnings))
 
-    def test_cost_warns_outside_validated_shots(self):
-        base = predict_cost(self.result.footprint, shots=1024)
-        more = predict_cost(self.result.footprint, shots=4096)
+    def test_cost_warns_outside_validated_shots_and_for_unseen_chips(self):
+        base = predict_cost(self.result.footprint, shots=1024, chip="ibm_fez", price_per_ru=96.0)
+        more = predict_cost(self.result.footprint, shots=4096, chip="ibm_fez")
+        unseen = predict_cost(self.result.footprint, shots=1024, chip="ibm_torino")
         self.assertEqual(base.warnings, ())
+        self.assertAlmostEqual(base.estimated_usd, base.resource_units * 96.0, places=9)
+        self.assertFalse(more.residual_applied)
+        self.assertEqual(more.residual_seconds, 0.0)
         self.assertTrue(any("not validated" in w for w in more.warnings))
         self.assertGreater(more.seconds, base.seconds)
-        self.assertAlmostEqual(
-            more.seconds - base.seconds,
-            3 * (base.seconds - 1.702),
-            delta=0.05,
-        )
+        self.assertTrue(unseen.unseen_chip)
+        self.assertTrue(any("fallback" in w for w in unseen.warnings))
+
+    def test_braket_cost_calculator_exact_tariffs_and_validation(self):
+        devs = braket_devices()
+        self.assertIn("Cepheus-1-108Q", devs)
+        self.assertIn("Forte-1", devs)
+        rig = calculate_braket_cost("Cepheus-1-108Q", shots=1024, tasks=5)
+        self.assertAlmostEqual(rig.per_task_usd, 0.30 + 1024 * 0.000425, places=9)
+        self.assertAlmostEqual(rig.task_fee_total_usd, 1.50, places=9)
+        self.assertAlmostEqual(rig.shot_fee_total_usd, 5 * 1024 * 0.000425, places=9)
+        self.assertAlmostEqual(rig.total_usd, 5 * rig.per_task_usd, places=9)
+        ionq = calculate_braket_cost("ionq", shots=100, tasks=2)
+        self.assertEqual(ionq.device, "Forte-1")
+        self.assertAlmostEqual(ionq.total_usd, 2 * (0.30 + 100 * 0.08), places=9)
+        with self.assertRaises(ValueError):
+            calculate_braket_cost("unknown_qpu")
+        with self.assertRaises(ValueError):
+            calculate_braket_cost("Cepheus-1-108Q", shots=-1)
+        with self.assertRaises(ValueError):
+            calculate_braket_cost("Cepheus-1-108Q", tasks=0)
 
     def test_chip_and_target_selection_and_validation(self):
         r = predict(
-            self.circuit, FakeKingston(), chips=("ibm_kingston",), targets=("success",), cost=False
+            self.circuit,
+            FakeKingston(),
+            chips=("ibm_kingston", "provider_ibm", "pooled"),
+            targets=("success", "success_adj"),
+            target_chip="ibm_marrakesh",
+            cost=False,
+            quantum_specific_metrics=False,
         )
-        self.assertEqual(list(r.quality), ["ibm_kingston/success"])
+        self.assertEqual(
+            list(r.quality),
+            [
+                "ibm_kingston/success",
+                "ibm_kingston/success_adj",
+                "provider_ibm/success",
+                "provider_ibm/success_adj",
+                "pooled/success",
+                "pooled/success_adj",
+            ],
+        )
+        self.assertEqual(r.quality["pooled/success"].target_chip, "ibm_marrakesh")
         self.assertIsNone(r.cost)
+        self.assertIsNone(r.braket_cost)
         with self.assertRaises(ValueError):
             predict(self.circuit, FakeFez(), chips=("ibm_marrakesh",))
 
@@ -316,14 +457,30 @@ class TestPackaging(unittest.TestCase):
     def test_models_are_bundled_as_json_only(self):
         files = sorted(p.name for p in DATA_DIR.iterdir())
         self.assertTrue(files and all(name.endswith(".json") for name in files))
-        self.assertEqual(len(available_models()), 9)
+        models = available_models()
+        self.assertEqual(len(models), 26)
+        self.assertIn("Cepheus-1-108Q/tvd", models)
+        self.assertIn("ibm_fez/success_adj", models)
+        self.assertIn("provider_ibm/hellinger", models)
+        self.assertIn("pooled/hellinger", models)
+        self.assertIn("cost/billed_seconds", models)
 
     def test_model_cards_describe_validation(self):
         card = model_card("ibm_kingston/success")
         self.assertEqual(card.chip, "ibm_kingston")
         self.assertGreater(card.trained_on_jobs, 1000)
         self.assertIn("b.two_qubit_gates", card.training_range)
-        self.assertIsNotNone(card.unseen_chip_new_circuits)
+
+        rigetti_card = model_card("Cepheus-1-108Q/tvd")
+        self.assertEqual(rigetti_card.provider, "rigetti")
+        self.assertEqual(rigetti_card.compilation, "portable_basis")
+        self.assertIsNotNone(rigetti_card.same_chip_new_circuits)
+
+        pooled_card = model_card("pooled/hellinger")
+        self.assertEqual(pooled_card.regime, "circuit_chip")
+        self.assertIsNotNone(pooled_card.unseen_chip_new_circuits)
+        self.assertIn("ibm_marrakesh", pooled_card.prospective_by_backend)
+        self.assertIn("Cepheus-1-108Q", pooled_card.prospective_by_backend)
 
     def test_import_does_not_load_training_libraries(self):
         """Inference needs NumPy only: no scikit-learn, XGBoost, LightGBM or joblib (pickle)."""
