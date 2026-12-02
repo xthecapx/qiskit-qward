@@ -4,42 +4,75 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 DATA_DIR = Path(__file__).resolve().parent / "data" / "models"
 
+
+class Device(StrEnum):
+    """QPU devices and cross-chip model scopes supported by ``qward.qaqs``.
+
+    Inherits from ``str``, so every member is directly interchangeable with its canonical string
+    identifier (e.g. ``Device.RIGETTI_CEPHEUS == "Cepheus-1-108Q"``).
+    """
+
+    IBM_FEZ = "ibm_fez"
+    IBM_KINGSTON = "ibm_kingston"
+    IBM_MARRAKESH = "ibm_marrakesh"
+    RIGETTI_CEPHEUS = "Cepheus-1-108Q"
+    IONQ_FORTE = "Forte-1"
+    IBM_SHARED = "provider_ibm"
+    POOLED = "pooled"
+
+
+class Target(StrEnum):
+    """Execution-quality targets predicted by ``qward.qaqs``."""
+
+    SUCCESS = "success"
+    HELLINGER = "hellinger"
+    TVD = "tvd"
+    DSR = "dsr"
+    SUCCESS_ADJ = "success_adj"
+
+
 #: Quality targets and what they measure.
 TARGETS: Dict[str, str] = {
-    "success": "Success rate",
-    "hellinger": "Hellinger fidelity",
-    "tvd": "Total variation distance",
-    "dsr": "Differential success rate (DSR)",
-    "success_adj": "Chance-corrected success",
+    Target.SUCCESS: "Success rate",
+    Target.HELLINGER: "Hellinger fidelity",
+    Target.TVD: "Total variation distance",
+    Target.DSR: "Differential success rate (DSR)",
+    Target.SUCCESS_ADJ: "Chance-corrected success",
 }
 #: IBM-only scopes (require an IBM backend for ISA compilation).
-IBM_SCOPES: Tuple[str, ...] = ("ibm_fez", "ibm_kingston", "provider_ibm")
+IBM_SCOPES: Tuple[str, ...] = (Device.IBM_FEZ, Device.IBM_KINGSTON, Device.IBM_SHARED)
 #: Rigetti scopes (compiled locally to Qiskit portable gates; no AWS credentials needed).
-RIGETTI_SCOPES: Tuple[str, ...] = ("Cepheus-1-108Q",)
+RIGETTI_SCOPES: Tuple[str, ...] = (Device.RIGETTI_CEPHEUS,)
 #: Multi-provider pooled scope (uses one-hot chip indicators; supports unseen chips like Marrakesh).
-POOLED_SCOPES: Tuple[str, ...] = ("pooled",)
+POOLED_SCOPES: Tuple[str, ...] = (Device.POOLED,)
 #: All quality model scopes bundled with QWARD.
 SCOPES: Tuple[str, ...] = (
-    "ibm_fez",
-    "ibm_kingston",
-    "Cepheus-1-108Q",
-    "provider_ibm",
-    "pooled",
+    Device.IBM_FEZ,
+    Device.IBM_KINGSTON,
+    Device.RIGETTI_CEPHEUS,
+    Device.IBM_SHARED,
+    Device.POOLED,
 )
 #: Alias for :data:`SCOPES` kept for convenience.
 CHIPS: Tuple[str, ...] = SCOPES
 #: Chips known to the pooled model's one-hot indicators (unseen chips set all indicators to 0).
-POOLED_CHIPS: Tuple[str, ...] = ("ibm_fez", "ibm_kingston", "Cepheus-1-108Q", "Forte-1")
+POOLED_CHIPS: Tuple[str, ...] = (
+    Device.IBM_FEZ,
+    Device.IBM_KINGSTON,
+    Device.RIGETTI_CEPHEUS,
+    Device.IONQ_FORTE,
+)
 #: Targets for which lower is better.
-LOWER_IS_BETTER = frozenset({"tvd"})
+LOWER_IS_BETTER = frozenset({Target.TVD})
 #: Targets that did not reach the thesis threshold (R² >= 0.80) on new circuits.
-UNRELIABLE_TARGETS = frozenset({"dsr"})
+UNRELIABLE_TARGETS = frozenset({Target.DSR})
 H1_R2_THRESHOLD = 0.80
 
 # Longest-first target suffixes so multi-word targets like ``success_adj`` parse unambiguously.
@@ -106,9 +139,14 @@ def braket_devices() -> Dict[str, Dict[str, Any]]:
     return {dev["id"]: dict(dev) for dev in braket["devices"]}
 
 
-def model_card(model_id: str) -> ModelCard:
-    """The :class:`ModelCard` of a quality model."""
-    raw = load_model(model_id)
+def model_card(model_id: str, target: Optional[str] = None) -> ModelCard:
+    """The :class:`ModelCard` of a quality model.
+
+    Accepts either a combined id (``model_card("ibm_fez/success")``) or separate
+    device and target arguments (``model_card(Device.IBM_FEZ, Target.SUCCESS)``).
+    """
+    resolved = f"{model_id}/{target}" if target is not None else model_id
+    raw = load_model(resolved)
     card = raw["card"]
     cv = card.get("unseenCircuitValidation", {})
     prospective = card.get("prospectiveValidation", {})

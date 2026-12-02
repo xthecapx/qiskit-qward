@@ -19,6 +19,8 @@ from qiskit import QuantumCircuit, qpy
 from qiskit_ibm_runtime.fake_provider import FakeFez, FakeKingston
 
 from qward.qaqs import (
+    Device,
+    Target,
     _inference,
     available_models,
     braket_devices,
@@ -333,12 +335,86 @@ class TestPredictApi(unittest.TestCase):
         ionq = calculate_braket_cost("ionq", shots=100, tasks=2)
         self.assertEqual(ionq.device, "Forte-1")
         self.assertAlmostEqual(ionq.total_usd, 2 * (0.30 + 100 * 0.08), places=9)
+        with self.assertRaisesRegex(ValueError, "IBM Quantum device"):
+            calculate_braket_cost(Device.IBM_FEZ)
         with self.assertRaises(ValueError):
             calculate_braket_cost("unknown_qpu")
         with self.assertRaises(ValueError):
-            calculate_braket_cost("Cepheus-1-108Q", shots=-1)
+            calculate_braket_cost(Device.RIGETTI_CEPHEUS, shots=-1)
         with self.assertRaises(ValueError):
-            calculate_braket_cost("Cepheus-1-108Q", tasks=0)
+            calculate_braket_cost(Device.RIGETTI_CEPHEUS, tasks=0)
+
+    def test_enums_result_get_dataframe_and_summary(self):
+        r = self.result
+        # StrEnum identity with raw strings
+        self.assertEqual(Device.RIGETTI_CEPHEUS, "Cepheus-1-108Q")
+        self.assertEqual(Target.SUCCESS_ADJ, "success_adj")
+
+        # result.get(Device, Target) matches dict lookup and rejects missing keys cleanly
+        self.assertEqual(
+            r.get(Device.IBM_FEZ, Target.SUCCESS),
+            r.quality["ibm_fez/success"],
+        )
+        self.assertEqual(
+            r.get(Device.RIGETTI_CEPHEUS, Target.TVD),
+            r.quality["Cepheus-1-108Q/tvd"],
+        )
+        self.assertEqual(
+            r.get("pooled", "hellinger"),
+            r.quality["pooled/hellinger"],
+        )
+        with self.assertRaises(KeyError):
+            r.get(Device.IBM_MARRAKESH, Target.SUCCESS)
+
+        # model_card accepts (Device, Target) directly
+        self.assertEqual(
+            model_card(Device.IBM_KINGSTON, Target.SUCCESS),
+            model_card("ibm_kingston/success"),
+        )
+
+        # to_dataframe: compact default, device/target filtering, and full mode
+        df = r.to_dataframe()
+        self.assertEqual(len(df), 25)
+        self.assertEqual(
+            list(df.columns),
+            ["chip", "target", "prediction", "validation_r2", "validation_mae", "verdict"],
+        )
+        df_rig = r.to_dataframe(device=Device.RIGETTI_CEPHEUS)
+        self.assertEqual(len(df_rig), 5)
+        self.assertEqual(set(df_rig["chip"]), {"Cepheus-1-108Q"})
+        df_one = r.to_dataframe(device=Device.IBM_FEZ, target=Target.SUCCESS, full=True)
+        self.assertEqual(len(df_one), 1)
+        self.assertIn("warnings", df_one.columns)
+        self.assertIn("model", df_one.columns)
+
+        # format_summary / summary chaining
+        text = r.format_summary()
+        self.assertIn("QAQS summary", text)
+        self.assertIn("ibm_fez", text)
+        self.assertIn("Cepheus-1-108Q", text)
+        self.assertIn("IBM cost", text)
+        self.assertIn("AWS Braket cost", text)
+        buf = io.StringIO()
+        old_stdout = sys.stdout
+        try:
+            sys.stdout = buf
+            chained = r.summary()
+        finally:
+            sys.stdout = old_stdout
+        self.assertIs(chained, r)
+        self.assertEqual(buf.getvalue().strip(), text)
+
+        # End-to-end enum usage in predict / predict_cost / calculate_braket_cost
+        rig = predict(self.circuit, Device.RIGETTI_CEPHEUS, quantum_specific_metrics=False)
+        self.assertEqual(
+            rig.get(Device.RIGETTI_CEPHEUS, Target.HELLINGER).chip,
+            "Cepheus-1-108Q",
+        )
+        marrakesh_cost = predict_cost(r.footprint, chip=Device.IBM_MARRAKESH, shots=1024)
+        self.assertEqual(marrakesh_cost.chip, "ibm_marrakesh")
+        self.assertFalse(marrakesh_cost.unseen_chip)
+        braket_ionq = calculate_braket_cost(Device.IONQ_FORTE, shots=100, tasks=2)
+        self.assertEqual(braket_ionq.device, "Forte-1")
 
     def test_chip_and_target_selection_and_validation(self):
         r = predict(

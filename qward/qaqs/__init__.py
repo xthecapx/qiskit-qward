@@ -1,13 +1,12 @@
 """QAQS: predict execution quality and cost of a quantum circuit before running it.
 
-    from qward.qaqs import predict, calculate_braket_cost
-    result = predict(circuit, backend)       # real IBM backend, FakeFez(), or "Cepheus-1-108Q"
-    result.footprint                         # pre-runtime metrics
-    result.quality["ibm_fez/success"]        # IBM Fez prediction with validation score
-    result.quality["Cepheus-1-108Q/tvd"]     # Rigetti Cepheus-1-108Q prediction
-    result.quality["pooled/hellinger"]       # cross-chip pooled prediction
-    result.cost                              # IBM Quantum billed QPU time and resource units (RU)
-    result.braket_cost                       # exact AWS Braket on-demand USD price
+    from qward.qaqs import Device, Target, predict, calculate_braket_cost
+    result = predict(circuit, backend)                    # IBM backend, FakeFez(), or Device.RIGETTI_CEPHEUS
+    result.summary()                                      # print quality + IBM RU + Braket USD summary
+    result.get(Device.IBM_FEZ, Target.SUCCESS)            # typed prediction lookup
+    result.to_dataframe()                                 # clean DataFrame of quality predictions
+    result.cost                                           # IBM Quantum billed QPU time & Resource Units (RU)
+    result.braket_cost                                    # exact AWS Braket on-demand USD price
 
 The models are frozen results of the thesis "Pre-runtime Structural Analysis for Quantum
 Software Quality": circuit-footprint quality models for IBM Fez, IBM Kingston, Rigetti
@@ -31,7 +30,9 @@ from qward.qaqs.models import (
     RIGETTI_SCOPES,
     SCOPES,
     TARGETS,
+    Device,
     ModelCard,
+    Target,
     available_models,
     braket_devices,
     model_card,
@@ -59,9 +60,11 @@ __all__ = [
     "VALIDATED_SHOTS",
     "BraketCost",
     "CostPrediction",
+    "Device",
     "ModelCard",
     "QAQSResult",
     "QualityPrediction",
+    "Target",
     "available_models",
     "braket_devices",
     "calculate_braket_cost",

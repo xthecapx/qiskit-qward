@@ -27,13 +27,13 @@ Predict how a circuit will run, and what it will cost, before spending any QPU t
 
 ```python
 from qiskit_ibm_runtime.fake_provider import FakeFez
-from qward.qaqs import predict
+from qward.qaqs import Device, Target, predict
 
 measured = circuit.copy()
 measured.measure_all()
-result = predict(measured, FakeFez())        # or a real backend: service.backend("ibm_fez")
-result.quality["ibm_fez/success"].value      # predicted success rate, with its validation score
-result.cost.resource_units                   # predicted billed QPU time in IBM resource units
+result = predict(measured, FakeFez()).summary()  # or a real backend / Device.RIGETTI_CEPHEUS
+result.get(Device.IBM_FEZ, Target.SUCCESS).value # predicted success rate, with validation score
+result.cost.resource_units                       # predicted billed QPU time in IBM resource units
 ```
 
 See [Quality and Cost Prediction](docs/qaqs.md) for what is predicted and how far to trust it.

@@ -28,6 +28,7 @@ from qward.qaqs.models import (
     LOWER_IS_BETTER,
     TARGETS,
     UNRELIABLE_TARGETS,
+    Device,
     braket_devices,
     load_model,
     model_card,
@@ -117,6 +118,21 @@ class QAQSResult:
     braket_cost: Optional[BraketCost] = None
     footprints: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
+    def get(self, device: str, target: str) -> QualityPrediction:
+        """Retrieve one quality prediction without building a ``"device/target"`` key.
+
+        Accepts :class:`Device` / :class:`Target` enums or plain strings, e.g.
+        ``result.get(Device.IBM_FEZ, Target.SUCCESS)``.
+
+        Raises:
+            KeyError: if the requested device/target was not computed in this result.
+        """
+        key = f"{device}/{target}"
+        if key not in self.quality:
+            available = ", ".join(sorted(self.quality))
+            raise KeyError(f"Prediction {key!r} not in result; available: {available}")
+        return self.quality[key]
+
     def quality_table(self) -> List[Dict[str, Any]]:
         """Predictions as a list of dictionaries, ready for ``pandas.DataFrame``."""
         return [
@@ -134,6 +150,91 @@ class QAQSResult:
             }
             for q in self.quality.values()
         ]
+
+    def to_dataframe(
+        self,
+        *,
+        device: Optional[str] = None,
+        target: Optional[str] = None,
+        full: bool = False,
+    ) -> Any:
+        """Quality predictions as a clean ``pandas.DataFrame``.
+
+        Args:
+            device: optional filter for one scope/device (e.g. ``Device.IBM_FEZ``).
+            target: optional filter for one target (e.g. ``Target.SUCCESS``).
+            full: include metadata columns (``target_chip``, ``model``, ``higher_is_better``,
+                ``warnings``). Defaults to the compact summary columns.
+        """
+        import pandas as pd
+
+        rows = self.quality_table()
+        if device is not None:
+            rows = [r for r in rows if r["chip"] == str(device)]
+        if target is not None:
+            rows = [r for r in rows if r["target"] == str(target)]
+        columns = (
+            [
+                "chip",
+                "target_chip",
+                "target",
+                "prediction",
+                "model",
+                "validation_r2",
+                "validation_mae",
+                "verdict",
+                "higher_is_better",
+                "warnings",
+            ]
+            if full
+            else ["chip", "target", "prediction", "validation_r2", "validation_mae", "verdict"]
+        )
+        return pd.DataFrame(rows, columns=columns)
+
+    def format_summary(self) -> str:
+        """Render a human-readable summary of quality predictions, costs, and warnings."""
+        qubits = self.footprint.get("qubits", self.footprint.get("a.num_qubits", "?"))
+        two_q = self.footprint.get("b.two_qubit_gates", "?")
+        depth = self.footprint.get("b.depth", "?")
+        lines = [
+            f"QAQS summary (backend={self.backend}, qubits={qubits}, "
+            f"2q_gates={two_q}, depth={depth})",
+            "",
+            f"{'device':<16} {'target':<12} {'pred':>7} {'val_r2':>7} {'val_mae':>8}  verdict",
+            "-" * 66,
+        ]
+        for q in self.quality.values():
+            r2_str = f"{q.validation_r2:.3f}" if q.validation_r2 is not None else "   -  "
+            mae_str = f"{q.validation_mae:.3f}" if q.validation_mae is not None else "    -  "
+            verdict_str = q.verdict or "-"
+            lines.append(
+                f"{q.chip:<16} {q.target:<12} {q.value:7.3f} {r2_str:>7} {mae_str:>8}  {verdict_str}"
+            )
+        if self.cost is not None:
+            c = self.cost
+            usd = f", ${c.estimated_usd:.2f}" if c.estimated_usd is not None else ""
+            chip_label = c.chip or "fallback"
+            lines += [
+                "",
+                f"IBM cost ({chip_label}, {c.shots} shots): "
+                f"{c.seconds:.3f} s -> {c.billed_seconds} s billed "
+                f"({c.resource_units:.4f} RU{usd}; IBM rule {c.ibm_rule_seconds:.3f} s)",
+            ]
+        if self.braket_cost is not None:
+            b = self.braket_cost
+            lines += [
+                "",
+                f"AWS Braket cost ({b.name}, {b.region}, {b.tasks} task(s) x {b.shots} shots): "
+                f"${b.total_usd:.4f} (${b.per_task_usd:.4f}/task)",
+            ]
+        if self.warnings:
+            lines += ["", "Warnings:"] + [f"  - {w}" for w in self.warnings]
+        return "\n".join(lines)
+
+    def summary(self) -> "QAQSResult":
+        """Print a readable summary of predictions and costs, and return ``self`` for chaining."""
+        print(self.format_summary())
+        return self
 
 
 def _backend_name(backend: Any) -> str:
@@ -243,7 +344,7 @@ def _quality(
 
 
 def calculate_braket_cost(
-    device: str = "Cepheus-1-108Q",
+    device: str = Device.RIGETTI_CEPHEUS,
     *,
     shots: int = VALIDATED_SHOTS,
     tasks: int = 1,
@@ -251,20 +352,30 @@ def calculate_braket_cost(
     """Exact AWS Braket on-demand price: ``tasks * (task_usd + shots * shot_usd)``.
 
     Args:
-        device: ``"Cepheus-1-108Q"`` (or ``"rigetti"``) or ``"Forte-1"`` (or ``"ionq"``),
-            or the full AWS Braket device ARN.
+        device: :attr:`Device.RIGETTI_CEPHEUS` (``"Cepheus-1-108Q"`` / ``"rigetti"``) or
+            :attr:`Device.IONQ_FORTE` (``"Forte-1"`` / ``"ionq"``), or the full AWS Braket ARN.
         shots: number of shots per quantum task (>= 0).
         tasks: number of quantum tasks (>= 1).
 
     Raises:
-        ValueError: for unknown device ids or negative shots / non-positive tasks.
+        ValueError: for IBM/unknown device ids or negative shots / non-positive tasks.
     """
     if shots < 0:
         raise ValueError(f"shots must be >= 0, got {shots}")
     if tasks < 1:
         raise ValueError(f"tasks must be >= 1, got {tasks}")
-    canonical = resolve_braket_backend_name(device)
     devices = braket_devices()
+    if str(device) in {
+        Device.IBM_FEZ,
+        Device.IBM_KINGSTON,
+        Device.IBM_MARRAKESH,
+        Device.IBM_SHARED,
+    }:
+        raise ValueError(
+            f"{device!r} is an IBM Quantum device; use predict_cost() for IBM Resource Unit (RU) "
+            f"pricing, or pass an AWS Braket device ({sorted(devices)})."
+        )
+    canonical = resolve_braket_backend_name(device)
     if canonical is None or canonical not in devices:
         raise ValueError(
             f"Unknown AWS Braket device {device!r}; supported devices: {sorted(devices)}"

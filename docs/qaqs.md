@@ -8,27 +8,29 @@ models trained on 2,564 real QPU executions (2,409 IBM + 148 Rigetti + 7 IonQ).
 
 ```python
 from qiskit_ibm_runtime.fake_provider import FakeFez
-from qward.qaqs import predict, calculate_braket_cost
+from qward.qaqs import Device, Target, calculate_braket_cost, predict, predict_cost
 
 # IBM + Rigetti predictions together (IBM backend used for IBM ISA; Rigetti compiled locally)
-result = predict(circuit, FakeFez())         # or a real backend: service.backend("ibm_fez")
-result.footprint                             # a.* / b.* metrics, as in the thesis dataset
-result.quality["ibm_fez/success"]            # per-chip IBM Fez prediction + validation score
-result.quality["provider_ibm/hellinger"]     # shared IBM model (for unseen IBM chips)
-result.quality["pooled/hellinger"]           # cross-chip pooled model
-result.quality["Cepheus-1-108Q/tvd"]         # Rigetti Cepheus-1-108Q prediction
-result.cost                                  # IBM billed QPU seconds & Resource Units (RU)
-result.braket_cost                           # exact AWS Braket USD price for Cepheus-1-108Q
-result.quality_table()                       # all predictions as rows for pandas
+result = predict(circuit, FakeFez(), price_per_ru=96.0)
+result.summary()                                     # formatted quality + IBM RU + Braket USD
+df = result.to_dataframe()                           # clean DataFrame (supports device=/target=)
+
+result.get(Device.IBM_FEZ, Target.SUCCESS)           # IBM Fez prediction + validation score
+result.get(Device.IBM_SHARED, Target.HELLINGER)      # shared IBM model (for unseen IBM chips)
+result.get(Device.POOLED, Target.HELLINGER)          # cross-chip pooled model
+result.get(Device.RIGETTI_CEPHEUS, Target.TVD)       # Rigetti Cepheus-1-108Q prediction
+result.cost                                          # IBM billed QPU seconds & Resource Units (RU)
+result.braket_cost                                   # exact AWS Braket USD price for Cepheus-1-108Q
 
 # Rigetti-only prediction (no IBM backend or AWS credentials needed)
-rigetti = predict(circuit, "Cepheus-1-108Q") # or predict(circuit)
-rigetti.quality["Cepheus-1-108Q/hellinger"]
+rigetti = predict(circuit, Device.RIGETTI_CEPHEUS)   # same as predict(circuit)
+rigetti.get(Device.RIGETTI_CEPHEUS, Target.HELLINGER)
 rigetti.braket_cost.total_usd
 
-# Exact AWS Braket on-demand price calculator (Rigetti Cepheus-1-108Q & IonQ Forte-1)
-calculate_braket_cost("Cepheus-1-108Q", shots=1024, tasks=10)
-calculate_braket_cost("Forte-1", shots=100, tasks=1)
+# Standalone cost calculators
+predict_cost(result.footprint, chip=Device.IBM_MARRAKESH, shots=4096, price_per_ru=96.0)
+calculate_braket_cost(Device.RIGETTI_CEPHEUS, shots=1024, tasks=10)
+calculate_braket_cost(Device.IONQ_FORTE, shots=100, tasks=1)
 ```
 
 ## Install
